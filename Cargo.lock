@@ -7312,6 +7312,8 @@ dependencies = [
  "taceo-oprf-store",
  "tokio",
  "tokio-util",
+ "tracing",
+ "tracing-subscriber",
  "tungstenite",
  "uuid",
 ]

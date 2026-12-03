@@ -437,7 +437,7 @@ impl TestNode {
 /// `party_id + 1` coefficient convention) of a single random secret, of degree `threshold - 1`,
 /// together with the corresponding OPRF public key. Used to give a cluster of real nodes
 /// consistent key material so a genuine threshold protocol run across them succeeds.
-fn generate_shamir_shares<R: Rng + CryptoRng>(
+pub fn generate_shamir_shares<R: Rng + CryptoRng>(
     threshold: usize,
     n: usize,
     rng: &mut R,
