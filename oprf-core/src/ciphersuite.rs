@@ -16,7 +16,7 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
 
     /// An element of the scalar field of the group.
     type Scalar: Copy
-        + PartialEq
+        + Eq
         + Debug
         + Zeroize
         + Add<Output = Self::Scalar>
@@ -24,12 +24,12 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
         + Mul<Output = Self::Scalar>;
     /// Always an element of the prime-order group.
     type Element: Copy
-        + PartialEq
+        + Eq
         + Debug
         + Add<Output = Self::Element>
         + Mul<Self::Scalar, Output = Self::Element>;
     /// What the DLEQ proof stores next to `s`.
-    type Challenge: Copy + PartialEq + Debug;
+    type Challenge: Copy + Eq + Debug;
     /// The OPRF input.
     type Input: ?Sized;
     /// Domain separator of the output hash.

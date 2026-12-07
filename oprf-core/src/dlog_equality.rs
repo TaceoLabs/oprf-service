@@ -13,7 +13,7 @@ use crate::ciphersuite::{Ciphersuite, DleqTranscript};
 /// A Chaum-Pedersen discrete logarithm equality proof.
 ///
 /// Proves in zero-knowledge that two group elements share the same discrete logarithm (i.e., for the generator G and a known base point B, prover knows x such that A = x·G and C = x·B), without revealing x. Used to ensure correct OPRF evaluations.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DLogEqualityProof<C: Ciphersuite> {
     pub(crate) e: C::Challenge,
     pub(crate) s: C::Scalar,
