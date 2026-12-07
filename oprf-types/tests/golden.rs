@@ -27,11 +27,14 @@ fn blinded_query_is_decoded_and_validated() {
 
     let request: OprfRequest<String> =
         serde_json::from_str(&json.to_string()).expect("can decode golden JSON");
-    assert_eq!(request.blinded_query, EdwardsAffine::new_unchecked(x, y));
+    assert_eq!(
+        EdwardsAffine::from(request.blinded_query),
+        EdwardsAffine::new_unchecked(x, y)
+    );
 
     let identity: OprfRequest<String> = assert_wire_encoding(&golden["oprf_request_identity"]);
     assert_eq!(
-        identity.blinded_query,
+        EdwardsAffine::from(identity.blinded_query),
         EdwardsAffine::new_unchecked(Fq::from(0), Fq::from(1)),
         "identity must be decoded, the node rejects it later"
     );
