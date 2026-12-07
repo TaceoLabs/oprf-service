@@ -3,12 +3,16 @@ use digest::{
     core_api::BlockSizeUser,
     typenum::{IsLess, IsLessOrEqual, U256},
 };
+use rand::SeedableRng as _;
+use rand_chacha::ChaCha20Rng;
 use uuid::Uuid;
 use voprf::{EvaluationElement, Proof, VoprfClient, VoprfServer};
 
 use super::*;
 use crate::{
-    ddlog_equality::shamir::{DLogCommitmentsShamir, DLogSessionShamir, DLogShareShamir},
+    ddlog_equality::shamir::{
+        DLogCommitmentsShamir, DLogProofShareShamir, DLogSessionShamir, DLogShareShamir,
+    },
     dlog_equality::DLogEqualityProof,
     oprf::{self, BlindedOprfResponse, BlindingFactor},
     shamir,
@@ -85,12 +89,16 @@ fn p384_matches_rfc_vectors() {
 
 #[test]
 fn ristretto255_threshold_run_is_accepted_by_voprf() {
-    assert_threshold_run_is_accepted_by_voprf::<Ristretto255Sha512, voprf::Ristretto255>();
+    assert_threshold_run_is_accepted_by_voprf::<Ristretto255Sha512, voprf::Ristretto255>(
+        "0ad0a174be9ef7778400ee72b0d87635d63143dc5b9e7d4cffe8de6df1d58402514d9f7843356cc81573baadce520463984768872c72a946d2453c0d5c46320d",
+    );
 }
 
 #[test]
 fn p384_threshold_run_is_accepted_by_voprf() {
-    assert_threshold_run_is_accepted_by_voprf::<P384Sha384, p384::NistP384>();
+    assert_threshold_run_is_accepted_by_voprf::<P384Sha384, p384::NistP384>(
+        "3185454cc828a43be034f459219fcc13177a5f5a161bf6ae63be2a9e4e1734770b67949d23a8612d06cd9a079b72210e3fa3c07e72f7628489d8cbf27eb1ea9b79d9c49abbb131119b08f171727b09237f65c303747baad8cf5600165a7da129",
+    );
 }
 
 #[test]
@@ -107,8 +115,18 @@ fn p384_decoding_is_strict() {
     );
     let uncompressed = {
         use p384::elliptic_curve::sec1::ToEncodedPoint as _;
-        P384Sha384::generator().to_encoded_point(false)
+        P384Sha384::generator().0.to_encoded_point(false)
     };
+    let mut compact = P384Sha384::generator().to_bytes().to_vec();
+    compact[0] = 0x05;
+    assert!(
+        <p384::NistP384 as Group>::deserialize_elem(&compact).is_ok(),
+        "voprf accepts compact points"
+    );
+    assert!(
+        decode_element::<P384Sha384>(&compact).is_none(),
+        "compact element must be rejected"
+    );
     assert!(
         <p384::NistP384 as Group>::deserialize_elem(uncompressed.as_bytes()).is_ok(),
         "voprf accepts uncompressed points"
@@ -185,8 +203,31 @@ fn assert_rfc_vectors<S: Suite>(secret_key: &str, public_key: &str, vectors: &[V
     }
 }
 
+#[test]
+fn debug_output_is_independent_of_the_representation() {
+    fn assert_independent<S: Suite>() {
+        let generator = S::generator();
+        let doubled = format!("{:?}", generator + generator);
+        assert_eq!(doubled, format!("{:?}", generator * 2.into()));
+        assert_eq!(
+            doubled,
+            format!("Element({})", element_hex(generator + generator))
+        );
+    }
+    assert_independent::<Ristretto255Sha512>();
+    assert_independent::<P384Sha384>();
+}
+
+#[test]
+fn zero_has_no_inverse() {
+    assert_eq!(Ristretto255Sha512::invert_scalar(0_u64.into()), None);
+    assert_eq!(P384Sha384::invert_scalar(0_u64.into()), None);
+}
+
 /// A `voprf` client blinds, a 3-of-5 threshold run of this crate answers, and the `voprf` client verifies and finalizes.
-fn assert_threshold_run_is_accepted_by_voprf<S, V>()
+///
+/// The run is seeded and its proof pinned, as only that detects a change of the nonce binder.
+fn assert_threshold_run_is_accepted_by_voprf<S, V>(expected_proof: &str)
 where
     S: Suite,
     V: voprf::CipherSuite<Group = S::Group>,
@@ -197,15 +238,9 @@ where
     const DEGREE: usize = 2;
     const USED_PARTIES: [u16; DEGREE + 1] = [2, 3, 5];
 
-    assert_eq!(
-        <S as Suite>::NONCE_COMBINER_LABEL,
-        [b"FROST_2_NONCE_COMBINER-", S::ID.as_bytes()].concat(),
-        "nonce combiner label must end in the suite identifier"
-    );
-
-    let mut rng = rand::thread_rng();
+    let mut rng = ChaCha20Rng::seed_from_u64(42);
     let input = b"interop";
-    let session_id = Uuid::new_v4();
+    let session_id = Uuid::from_u128(42);
 
     let poly = (0..=DEGREE)
         .map(|_| S::random_scalar(&mut rng))
@@ -236,25 +271,32 @@ where
         .zip(USED_PARTIES)
         .zip(lagrange)
         .map(|((session, id), lagrange)| {
-            session.challenge(
+            let proof_share = session.challenge(
                 session_id,
                 DLogShareShamir::new(share_of(id)),
                 public_key,
                 commitments.clone(),
                 lagrange,
-            )
+            );
+            let mut cbor = Vec::new();
+            ciborium::into_writer(&proof_share, &mut cbor).expect("can encode as CBOR");
+            let from_cbor: DLogProofShareShamir<S> =
+                ciborium::from_reader(cbor.as_slice()).expect("can decode CBOR");
+            let json = serde_json::to_string(&from_cbor).expect("can encode as JSON");
+            serde_json::from_str(&json).expect("can decode JSON")
         })
         .collect::<Vec<_>>();
     let evaluated = commitments.blinded_response();
     let proof = commitments.combine_proofs(session_id, &proof_shares, public_key, blinded);
+    assert_eq!(proof_hex(&proof), expected_proof, "proof must match");
 
-    let evaluation = EvaluationElement::<V>::deserialize(&S::Group::serialize_elem(evaluated))
+    let evaluation = EvaluationElement::<V>::deserialize(&evaluated.to_bytes())
         .expect("voprf can decode evaluated element");
     let proof = Proof::<V>::deserialize(&hex::decode(proof_hex(&proof)).expect("proof is hex"))
         .expect("voprf can decode proof");
     let output = client
         .state
-        .finalize(input, &evaluation, &proof, public_key)
+        .finalize(input, &evaluation, &proof, public_key.0)
         .expect("voprf accepts the threshold evaluation and proof");
 
     let expected = VoprfServer::<V>::new_with_key(&S::Group::serialize_scalar(key))
@@ -343,7 +385,7 @@ fn scalar<S: Suite>(hex: &str) -> Scalar<S> {
 }
 
 fn element_hex<S: Suite>(element: Element<S>) -> String {
-    hex::encode(S::Group::serialize_elem(element))
+    hex::encode(element.to_bytes())
 }
 
 /// The proof encoding of the RFC, `c ‖ s`.

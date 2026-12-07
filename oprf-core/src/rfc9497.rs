@@ -4,7 +4,10 @@
 //! The blinded element, the evaluated element, the aggregated proof `c ‖ s` and the output of a threshold run are therefore accepted by any RFC 9497 VOPRF client.
 //! The nonce binder and the serde encodings are specific to this crate.
 
-use std::fmt;
+use std::{
+    fmt,
+    ops::{Add, Deref, Mul},
+};
 
 use digest::{Digest, typenum::Unsigned as _};
 use rand::{CryptoRng, Rng};
@@ -20,16 +23,15 @@ use self::sealed::Suite;
 const CONTEXT_PREFIX: &[u8] = b"OPRFV1-\x01-";
 
 type Scalar<S> = <S as Suite>::Scalar;
-type Element<S> = <S as Suite>::Element;
 type Sha512 = <voprf::Ristretto255 as voprf::CipherSuite>::Hash;
 type Sha384 = <p384::NistP384 as voprf::CipherSuite>::Hash;
 
-/// The `ristretto255-SHA512` ciphersuite.
+/// The `ristretto255-SHA512` ciphersuite. Its scalars are `curve25519_dalek::Scalar`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Ristretto255Sha512;
 
-/// The `P384-SHA384` ciphersuite.
+/// The `P384-SHA384` ciphersuite. Its scalars are [`p384::Scalar`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct P384Sha384;
@@ -40,14 +42,14 @@ impl Suite for Ristretto255Sha512 {
 
     type Group = voprf::Ristretto255;
     type Scalar = <voprf::Ristretto255 as Group>::Scalar;
-    type Element = <voprf::Ristretto255 as Group>::Elem;
+    type Point = <voprf::Ristretto255 as Group>::Elem;
     type Output = [u8; 64];
 
     fn hash(parts: &[&[u8]]) -> [u8; 64] {
         hash::<Sha512, 64>(parts)
     }
 
-    fn hash_to_curve(input: &[u8], dst: &[&[u8]]) -> Element<Self> {
+    fn hash_to_curve(input: &[u8], dst: &[&[u8]]) -> Self::Point {
         voprf::Ristretto255::hash_to_curve::<Sha512>(&[input], dst)
             .expect("the DST is valid and the output length is fixed")
     }
@@ -64,14 +66,14 @@ impl Suite for P384Sha384 {
 
     type Group = p384::NistP384;
     type Scalar = <p384::NistP384 as Group>::Scalar;
-    type Element = <p384::NistP384 as Group>::Elem;
+    type Point = <p384::NistP384 as Group>::Elem;
     type Output = [u8; 48];
 
     fn hash(parts: &[&[u8]]) -> [u8; 48] {
         hash::<Sha384, 48>(parts)
     }
 
-    fn hash_to_curve(input: &[u8], dst: &[&[u8]]) -> Element<Self> {
+    fn hash_to_curve(input: &[u8], dst: &[&[u8]]) -> Self::Point {
         <p384::NistP384 as Group>::hash_to_curve::<Sha384>(&[input], dst)
             .expect("the DST is valid and the output length is fixed")
     }
@@ -93,11 +95,11 @@ impl<S: Suite> Ciphersuite for S {
     type Output = <S as Suite>::Output;
 
     fn generator() -> Element<S> {
-        S::Group::base_elem()
+        Element(S::Group::base_elem())
     }
 
     fn identity() -> Element<S> {
-        S::Group::identity_elem()
+        Element(S::Group::identity_elem())
     }
 
     fn random_scalar(rng: &mut (impl CryptoRng + Rng)) -> Scalar<S> {
@@ -115,13 +117,13 @@ impl<S: Suite> Ciphersuite for S {
     fn hash_to_group(input: &[u8]) -> Option<Element<S>> {
         // Finalize encodes the input length in two bytes
         u16::try_from(input.len()).ok()?;
-        let element = S::hash_to_curve(input, &dst::<S>(b"HashToGroup-"));
-        (element != S::Group::identity_elem()).then_some(element)
+        let point = S::hash_to_curve(input, &dst::<S>(b"HashToGroup-"));
+        (point != S::Group::identity_elem()).then_some(Element(point))
     }
 
     fn finalize((): &(), input: &[u8], unblinded: &Element<S>) -> Option<<S as Suite>::Output> {
         let input_len = u16::try_from(input.len()).ok()?.to_be_bytes();
-        let unblinded = S::Group::serialize_elem(*unblinded);
+        let unblinded = unblinded.to_bytes();
         Some(S::hash(&[
             &input_len,
             input,
@@ -142,7 +144,7 @@ impl<S: Suite> Ciphersuite for S {
             r1,
             r2,
         } = transcript;
-        let public_key = S::Group::serialize_elem(*public_key);
+        let public_key = public_key.to_bytes();
         let element_len = len_prefix(&public_key);
 
         let seed_dst = dst::<S>(b"Seed-").concat();
@@ -152,14 +154,13 @@ impl<S: Suite> Ciphersuite for S {
             seed.as_ref(),
             &0_u16.to_be_bytes(),
             &element_len,
-            &S::Group::serialize_elem(*blinded),
+            &blinded.to_bytes(),
             &element_len,
-            &S::Group::serialize_elem(*evaluated),
+            &evaluated.to_bytes(),
             b"Composite",
         ]);
 
-        let [m, z, t2, t3] =
-            [*blinded * d, *evaluated * d, *r1, *r2 * d].map(S::Group::serialize_elem);
+        let [m, z, t2, t3] = [*blinded * d, *evaluated * d, *r1, *r2 * d].map(Element::to_bytes);
         hash_to_scalar::<S>(&[
             &element_len,
             &public_key,
@@ -181,7 +182,7 @@ impl<S: Suite> Ciphersuite for S {
     }
 
     fn element_transcript_bytes(e: &Element<S>) -> impl AsRef<[u8]> {
-        S::Group::serialize_elem(*e)
+        e.to_bytes()
     }
 
     fn scalar_from_xof(xof: &mut blake3::OutputReader) -> Scalar<S> {
@@ -191,11 +192,11 @@ impl<S: Suite> Ciphersuite for S {
     }
 
     fn serialize_element<Ser: Serializer>(e: &Element<S>, s: Ser) -> Result<Ser::Ok, Ser::Error> {
-        s.serialize_bytes(&S::Group::serialize_elem(*e))
+        s.serialize_bytes(&e.to_bytes())
     }
 
     fn deserialize_element<'de, D: Deserializer<'de>>(d: D) -> Result<Element<S>, D::Error> {
-        let bytes = d.deserialize_bytes(BytesVisitor)?;
+        let bytes = deserialize_bytes(d, <S::Group as Group>::ElemLen::USIZE)?;
         decode_element::<S>(&bytes).ok_or_else(|| de::Error::custom("invalid group element"))
     }
 
@@ -204,8 +205,45 @@ impl<S: Suite> Ciphersuite for S {
     }
 
     fn deserialize_scalar<'de, D: Deserializer<'de>>(d: D) -> Result<Scalar<S>, D::Error> {
-        let bytes = Zeroizing::new(d.deserialize_bytes(BytesVisitor)?);
+        let bytes = deserialize_bytes(d, <S::Group as Group>::ScalarLen::USIZE)?;
         decode_scalar::<S>(&bytes).ok_or_else(|| de::Error::custom("invalid scalar"))
+    }
+}
+
+/// A group element of an RFC 9497 suite.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Element<S: Suite>(S::Point);
+
+impl<S: Suite> Element<S> {
+    fn to_bytes(self) -> impl AsRef<[u8]> + Deref<Target = [u8]> {
+        S::Group::serialize_elem(self.0)
+    }
+}
+
+/// Shows the canonical encoding: the internal coordinates depend on the scalars an element was computed from.
+impl<S: Suite> fmt::Debug for Element<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Element(")?;
+        for byte in self.to_bytes().iter() {
+            write!(f, "{byte:02x}")?;
+        }
+        f.write_str(")")
+    }
+}
+
+impl<S: Suite> Add for Element<S> {
+    type Output = Self;
+
+    fn add(self, rhs: Self) -> Self {
+        Self(self.0 + rhs.0)
+    }
+}
+
+impl<S: Suite> Mul<Scalar<S>> for Element<S> {
+    type Output = Self;
+
+    fn mul(self, rhs: Scalar<S>) -> Self {
+        Self(self.0 * rhs)
     }
 }
 
@@ -236,11 +274,9 @@ fn hash<H: Digest, const N: usize>(parts: &[&[u8]]) -> [u8; N] {
 
 /// `DeserializeElement` of the RFC: rejects the identity and everything but the canonical fixed-size encoding.
 fn decode_element<S: Suite>(bytes: &[u8]) -> Option<Element<S>> {
-    // voprf also accepts uncompressed SEC1 points
-    if bytes.len() != <S::Group as Group>::ElemLen::USIZE {
-        return None;
-    }
-    S::Group::deserialize_elem(bytes).ok()
+    let element = Element(S::Group::deserialize_elem(bytes).ok()?);
+    // voprf also accepts the uncompressed and the compact SEC1 encodings
+    (*element.to_bytes() == *bytes).then_some(element)
 }
 
 /// `DeserializeScalar` of the RFC: rejects unreduced and wrongly sized encodings.
@@ -256,26 +292,53 @@ fn decode_scalar<S: Suite>(bytes: &[u8]) -> Option<Scalar<S>> {
     S::Group::deserialize_scalar(bytes).ok()
 }
 
-/// Accepts a byte string or, for formats without one, a sequence of bytes.
-struct BytesVisitor;
+/// Reads the single encoding [`Serializer::serialize_bytes`] produces: a sequence of at most `max_len` bytes in human-readable formats, a byte string in binary ones.
+fn deserialize_bytes<'de, D: Deserializer<'de>>(
+    d: D,
+    max_len: usize,
+) -> Result<Zeroizing<Vec<u8>>, D::Error> {
+    if d.is_human_readable() {
+        d.deserialize_seq(ByteSeqVisitor { max_len })
+    } else {
+        d.deserialize_bytes(ByteStringVisitor)
+    }
+}
 
-impl<'de> de::Visitor<'de> for BytesVisitor {
-    type Value = Vec<u8>;
+/// Never reallocates, so that no copy of a secret scalar escapes zeroization.
+struct ByteSeqVisitor {
+    max_len: usize,
+}
+
+impl<'de> de::Visitor<'de> for ByteSeqVisitor {
+    type Value = Zeroizing<Vec<u8>>;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a sequence of at most {} bytes", self.max_len)
+    }
+
+    fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut bytes = Zeroizing::new(Vec::with_capacity(self.max_len));
+        while let Some(byte) = seq.next_element()? {
+            if bytes.len() == self.max_len {
+                return Err(de::Error::invalid_length(self.max_len + 1, &self));
+            }
+            bytes.push(byte);
+        }
+        Ok(bytes)
+    }
+}
+
+struct ByteStringVisitor;
+
+impl de::Visitor<'_> for ByteStringVisitor {
+    type Value = Zeroizing<Vec<u8>>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("a byte string")
     }
 
-    fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
-        Ok(v.to_vec())
-    }
-
-    fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
-        let mut bytes = Vec::new();
-        while let Some(byte) = seq.next_element()? {
-            bytes.push(byte);
-        }
-        Ok(bytes)
+    fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
+        Ok(Zeroizing::new(v.to_vec()))
     }
 }
 
@@ -295,7 +358,7 @@ mod sealed {
         const NONCE_COMBINER_LABEL: &'static [u8];
 
         /// Group operations and encodings.
-        type Group: voprf::Group<Scalar = Self::Scalar, Elem = Self::Element>;
+        type Group: voprf::Group<Scalar = Self::Scalar, Elem = Self::Point>;
         /// The scalar type of [`Self::Group`].
         type Scalar: Copy
             + Eq
@@ -305,19 +368,15 @@ mod sealed {
             + Add<Output = Self::Scalar>
             + Sub<Output = Self::Scalar>
             + Mul<Output = Self::Scalar>;
-        /// The element type of [`Self::Group`].
-        type Element: Copy
-            + Eq
-            + Debug
-            + Add<Output = Self::Element>
-            + Mul<Self::Scalar, Output = Self::Element>;
+        /// The element type of [`Self::Group`]. It is only exposed wrapped in an [`Element`](super::Element).
+        type Point: Copy + Eq + Add<Output = Self::Point> + Mul<Self::Scalar, Output = Self::Point>;
         /// A digest of the suite's hash function.
         type Output: AsRef<[u8]>;
 
         /// The suite's hash function over the concatenation of `parts`.
         fn hash(parts: &[&[u8]]) -> Self::Output;
         /// `hash_to_curve` or `hash_to_ristretto255` of RFC 9380 with `expand_message_xmd`.
-        fn hash_to_curve(input: &[u8], dst: &[&[u8]]) -> Self::Element;
+        fn hash_to_curve(input: &[u8], dst: &[&[u8]]) -> Self::Point;
         /// `hash_to_field` of RFC 9380 into the scalar field with `expand_message_xmd`.
         fn hash_to_scalar(input: &[&[u8]], dst: &[&[u8]]) -> Self::Scalar;
     }
