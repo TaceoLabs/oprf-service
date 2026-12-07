@@ -23,6 +23,8 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
         + Sub<Output = Self::Scalar>
         + Mul<Output = Self::Scalar>;
     /// Always an element of the prime-order group.
+    ///
+    /// The protocol code performs no membership checks, so a suite over a curve with a cofactor must make it impossible to obtain a value outside the prime-order subgroup.
     type Element: Copy
         + Eq
         + Debug
@@ -71,7 +73,9 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     /// # Errors
     /// If the serializer fails.
     fn serialize_element<S: Serializer>(e: &Self::Element, s: S) -> Result<S::Ok, S::Error>;
-    /// Deserializes an element, rejecting everything that is not a canonical encoding of an element of the prime-order group.
+    /// Deserializes an element, rejecting everything that does not decode to an element of the prime-order group.
+    ///
+    /// This is the only way to obtain an element from untrusted data.
     ///
     /// # Errors
     /// If the encoding is invalid.

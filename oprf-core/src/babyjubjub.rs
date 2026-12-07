@@ -138,6 +138,8 @@ impl Ciphersuite for BabyJubJub {
 }
 
 /// A point in the prime-order subgroup of `BabyJubJub`.
+///
+/// Proof verification relies on this and does not check it again, so every way to construct a `Point` must guarantee it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Point(EdwardsProjective);
 
@@ -220,6 +222,55 @@ mod tests {
         Point::try_from(EdwardsAffine::zero()).expect("identity is valid");
         Point::try_from(outside_subgroup).expect_err("point is outside the subgroup");
         Point::try_from(off_curve).expect_err("point is off the curve");
+    }
+
+    #[test]
+    fn points_with_a_torsion_component_cannot_be_obtained() {
+        #[derive(Debug, serde::Deserialize)]
+        struct Decoded(
+            #[expect(dead_code, reason = "only decoding is under test")]
+            #[serde(deserialize_with = "BabyJubJub::deserialize_element")]
+            Point,
+        );
+
+        let generator = EdwardsProjective::generator();
+        for torsion in torsion_points() {
+            for point in [torsion, generator + torsion] {
+                let point = point.into_affine();
+                Point::try_from(point).expect_err("try_from rejects torsion");
+
+                let json = serde_json::json!([point.x.to_string(), point.y.to_string()]);
+                serde_json::from_value::<Decoded>(json).expect_err("JSON rejects torsion");
+
+                let mut compressed = Vec::new();
+                point
+                    .serialize_compressed(&mut compressed)
+                    .expect("can serialize");
+                let mut cbor = Vec::new();
+                ciborium::into_writer(&ciborium::Value::Bytes(compressed), &mut cbor)
+                    .expect("can encode as CBOR");
+                ciborium::from_reader::<Decoded, _>(cbor.as_slice())
+                    .expect_err("CBOR rejects torsion");
+            }
+        }
+
+        for input in 0..16_u64 {
+            let hashed = BabyJubJub::hash_to_group(&Fq::from(input)).expect("every input maps");
+            assert!(
+                EdwardsAffine::from(hashed).is_in_correct_subgroup_assuming_on_curve(),
+                "hash_to_group must clear the cofactor"
+            );
+        }
+    }
+
+    /// The seven points of order 2, 4 and 8.
+    fn torsion_points() -> Vec<EdwardsProjective> {
+        let order_eight = (1..1000_u64)
+            .filter_map(|y| EdwardsAffine::get_point_from_y_unchecked(Fq::from(y), false))
+            .map(|point| point.mul_bigint(Fr::MODULUS))
+            .find(|torsion| !torsion.mul_bigint([4_u64]).is_zero())
+            .expect("the curve has a point of order 8");
+        (1..8_u64).map(|k| order_eight.mul_bigint([k])).collect()
     }
 
     #[test]
