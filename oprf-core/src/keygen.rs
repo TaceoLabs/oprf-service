@@ -302,6 +302,7 @@ mod tests {
     use itertools::Itertools;
 
     use super::*;
+    use crate::babyjubjub::BabyJubJub;
 
     fn accumulate_pks(pks: &[Affine]) -> Affine {
         pks.iter()
@@ -310,8 +311,8 @@ mod tests {
     }
 
     fn lagrange_coeffs(degree: usize) -> Vec<ScalarField> {
-        let indices: Vec<u64> = (1..=degree as u64 + 1).collect();
-        shamir::lagrange_from_coeff(&indices)
+        let indices: Vec<u16> = (1..=u16::try_from(degree).expect("Fits into u16") + 1).collect();
+        shamir::lagrange_from_coeff::<BabyJubJub>(&indices)
     }
 
     fn test_distributed_keygen(num_parties: usize, degree: usize) {

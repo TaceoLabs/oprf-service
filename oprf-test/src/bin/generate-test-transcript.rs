@@ -13,6 +13,7 @@ use itertools::Itertools as _;
 use rand::{CryptoRng, Rng, SeedableRng};
 use rand_chacha::ChaCha20Rng;
 use taceo_oprf::core::{
+    babyjubjub::BabyJubJub,
     keygen::{self, KeyGenPoly},
     shamir::{self},
 };
@@ -487,11 +488,8 @@ fn main() -> eyre::Result<ExitCode> {
         .build_from_paths(config.key_gen_zkey_path, config.key_gen_witness_graph_path)
         .context("while building key_gen_material")?;
 
-    let lagrange12: Vec<ark_babyjubjub::Fr> =
-        shamir::lagrange_from_coeff(&[ark_babyjubjub::Fr::from(1), ark_babyjubjub::Fr::from(2)]);
-
-    let lagrange23: Vec<ark_babyjubjub::Fr> =
-        shamir::lagrange_from_coeff(&[ark_babyjubjub::Fr::from(2), ark_babyjubjub::Fr::from(3)]);
+    let lagrange12 = shamir::lagrange_from_coeff::<BabyJubJub>(&[1, 2]);
+    let lagrange23 = shamir::lagrange_from_coeff::<BabyJubJub>(&[2, 3]);
 
     let alice_poly = KeyGenPoly::new(&mut rng, DEGREE);
     let bob_poly = KeyGenPoly::new(&mut rng, DEGREE);

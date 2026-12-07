@@ -119,10 +119,11 @@ impl OprfKeyMaterialStore {
             dlog_session,
             key_material,
         } = session;
-        let lagrange_coefficient = shamir::single_lagrange_from_coeff(
-            my_party_id.into_inner() + 1,
-            challenge.get_contributing_parties(),
-        );
+        let lagrange_coefficient =
+            shamir::single_lagrange_from_coeff::<oprf_core::babyjubjub::BabyJubJub>(
+                my_party_id.into_inner() + 1,
+                challenge.get_contributing_parties(),
+            );
         dlog_session.challenge(
             session_id,
             key_material.share(),
