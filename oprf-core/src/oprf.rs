@@ -17,7 +17,7 @@ pub mod client;
 pub mod server;
 
 /// A blinded OPRF client request, containing the group element encoding the blinded query.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlindedOprfRequest<C: Ciphersuite>(C::Element);
 
 impl<C: Ciphersuite> BlindedOprfRequest<C> {
@@ -37,7 +37,7 @@ impl<C: Ciphersuite> BlindedOprfRequest<C> {
 /// The OPRF query blinding factor.
 ///
 /// The blinding factor shall not be zero, otherwise [`BlindingFactor::prepare`] will panic.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlindingFactor<C: Ciphersuite>(C::Scalar);
 
 /// Error indicating an invalid blinding factor (it may not be zero).
@@ -92,7 +92,7 @@ impl<C: Ciphersuite> BlindingFactor<C> {
 }
 
 /// Prepared blinding factor, storing the inverse for unblinding.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreparedBlindingFactor<C: Ciphersuite>(C::Scalar);
 
 impl<C: Ciphersuite> PreparedBlindingFactor<C> {
@@ -104,7 +104,7 @@ impl<C: Ciphersuite> PreparedBlindingFactor<C> {
 }
 
 /// The blinded OPRF response from the server.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlindedOprfResponse<C: Ciphersuite>(C::Element);
 
 impl<C: Ciphersuite> BlindedOprfResponse<C> {
