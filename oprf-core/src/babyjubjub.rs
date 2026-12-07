@@ -196,3 +196,20 @@ impl fmt::Display for InvalidPoint {
 }
 
 impl std::error::Error for InvalidPoint {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn point_conversion_checks_curve_and_subgroup() {
+        let generator = EdwardsAffine::generator();
+        let outside_subgroup = EdwardsAffine::new_unchecked(-generator.x, -generator.y);
+        let off_curve = EdwardsAffine::new_unchecked(Fq::from(1), Fq::from(1));
+
+        Point::try_from(generator).expect("generator is valid");
+        Point::try_from(EdwardsAffine::zero()).expect("identity is valid");
+        Point::try_from(outside_subgroup).expect_err("point is outside the subgroup");
+        Point::try_from(off_curve).expect_err("point is off the curve");
+    }
+}
