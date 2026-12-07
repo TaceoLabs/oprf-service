@@ -17,6 +17,7 @@ use crate::{
 /// | `allowed_storage_formats` | `[direct]` | Formats accepted when reading; must not be empty. |
 /// | `kms_key_arn`             | none       | Full ARN of the AWS KMS key wrapping the data keys. |
 /// | `kms_endpoint`            | none       | Custom AWS KMS endpoint (e.g. for local testing). |
+/// | `kms_attestation`         | `false`    | Send a Nitro attestation document with every AWS KMS call, so that the key's policy can require the caller's measurement. Needs `kms_key_arn` and a Nitro Enclave or Nitro Sandbox: the process must be able to open `/dev/nsm` for reading and writing, and a process that cannot fails at start. Ignored unless `envelopeV1` is an allowed storage format; with `envelopeV1` it needs `kms_key_arn`. |
 /// | `storage_master_key`      | none       | Master key wrapping the data keys locally, without AWS KMS: exactly 64 hex characters (32 random bytes, e.g. from `openssl rand -hex 32`). |
 ///
 /// If `envelopeV1` is allowed, exactly one of `kms_key_arn` and `storage_master_key` is required.
@@ -51,6 +52,8 @@ struct RawStorageReadConfig {
     #[serde(default)]
     kms_endpoint: Option<String>,
     #[serde(default)]
+    kms_attestation: bool,
+    #[serde(default)]
     storage_master_key: Option<SecretString>,
 }
 
@@ -74,6 +77,7 @@ impl TryFrom<RawStorageReadConfig> for StorageReadConfig {
         let key = WrappingKeyConfig::parse(
             raw.kms_key_arn,
             raw.kms_endpoint,
+            raw.kms_attestation,
             raw.storage_master_key
                 .as_ref()
                 .map(ExposeSecret::expose_secret),
@@ -106,14 +110,21 @@ mod tests {
 
     #[test]
     fn parses_every_valid_combination() {
-        let envelope = |read_direct| StorageReadConfig::Envelope {
+        let kms = |read_direct, attestation| StorageReadConfig::Envelope {
             read_direct,
             key: WrappingKeyConfig::Kms(KmsConfig {
                 key_arn: KeyArn::try_from(KEY_ARN.to_owned()).expect("valid ARN"),
                 endpoint: None,
+                attestation,
             }),
         };
+        let envelope = |read_direct| kms(read_direct, false);
         assert_eq!(parse(json!({})), Ok(StorageReadConfig::Direct));
+        // The switch is ignored unless `envelopeV1` is allowed.
+        assert_eq!(
+            parse(json!({ "kms_attestation": true })),
+            Ok(StorageReadConfig::Direct)
+        );
         assert_eq!(
             parse(
                 json!({ "allowed_storage_formats": ["direct", "envelopeV1"], "kms_key_arn": KEY_ARN })
@@ -123,6 +134,12 @@ mod tests {
         assert_eq!(
             parse(json!({ "allowed_storage_formats": ["envelopeV1"], "kms_key_arn": KEY_ARN })),
             Ok(envelope(false))
+        );
+        assert_eq!(
+            parse(
+                json!({ "allowed_storage_formats": ["envelopeV1"], "kms_key_arn": KEY_ARN, "kms_attestation": true })
+            ),
+            Ok(kms(false, true))
         );
         assert_eq!(
             parse(
@@ -166,6 +183,14 @@ mod tests {
                     "kms_key_arn": "arn:aws:kms:eu-central-1:000000000000:alias/oprf",
                 }),
                 "full key ARN",
+            ),
+            (
+                json!({
+                    "allowed_storage_formats": ["envelopeV1"],
+                    "storage_master_key": MASTER_KEY,
+                    "kms_attestation": true,
+                }),
+                "kms_attestation",
             ),
         ] {
             let err = parse(config).expect_err("invalid config");

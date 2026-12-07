@@ -267,6 +267,7 @@ mod tests {
             ("ALLOWED_STORAGE_FORMATS", "direct,envelopeV1"),
             ("STORAGE_WRITE_FORMAT", "envelopeV1"),
             ("KMS_KEY_ARN", KEY_ARN),
+            ("KMS_ATTESTATION", "true"),
         ])
         .expect("valid envelope config");
         let StorageConfig::Envelope {
@@ -281,6 +282,7 @@ mod tests {
             taceo_oprf_key_gen::config::EnvelopeMode::WriteEnvelope
         );
         assert_eq!(kms.key_arn.to_string(), KEY_ARN);
+        assert!(kms.attestation);
 
         let err = storage_from_env(&[
             ("ALLOWED_STORAGE_FORMATS", "envelopeV1"),

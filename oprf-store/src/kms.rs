@@ -3,12 +3,25 @@
 //! A DEK is only ever persisted wrapped. [`DekWrapper`] is the abstraction over the wrap/unwrap
 //! step: `AwsKmsWrapper` (feature `aws-kms`) wraps with a key held by AWS KMS and
 //! [`LocalKeyWrapper`] wraps under a locally configured master key.
+//!
+//! `AwsKmsWrapper` can attest every call with a Nitro attestation document, so that the key's
+//! policy can require the measurement of the caller. KMS then answers with the data key
+//! encrypted to a key of the attestation document instead of a plaintext. This needs a Nitro
+//! Enclave or Nitro Sandbox (`/dev/nsm`); without one the call fails and is never sent
+//! unattested.
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
+#[cfg(feature = "aws-kms")]
+use aws_sdk_kms::primitives::Blob;
+#[cfg(feature = "aws-kms")]
+use aws_sdk_kms::types::{KeyEncryptionMechanism, RecipientInfo};
 use uuid::Uuid;
 use zeroize::Zeroizing;
+
+#[cfg(feature = "aws-kms")]
+use crate::recipient::{RecipientKey, attestation_document};
 
 /// Errors of the KMS layer.
 ///
@@ -22,6 +35,10 @@ pub enum KmsError {
     /// The KMS returned a response that is missing a field or has an unexpected shape.
     #[error("malformed KMS response: {0}")]
     MalformedResponse(&'static str),
+    /// The attestation document could not be fetched, or the answer to an attested call could
+    /// not be opened. Not retried by the wrapper: the call is not sent unattested.
+    #[error("attested KMS call failed: {0}")]
+    Attestation(String),
     /// The wrapped data key could not be unwrapped.
     #[error("unwrapping the data key failed")]
     Unwrap,
@@ -95,6 +112,8 @@ pub struct KmsConfig {
     pub key_arn: KeyArn,
     /// Custom AWS KMS endpoint (e.g. for local testing).
     pub endpoint: Option<String>,
+    /// Send a Nitro attestation document with every call; see `AwsKmsWrapper`.
+    pub attestation: bool,
 }
 
 impl std::fmt::Display for KeyArn {
@@ -123,6 +142,12 @@ pub enum WrappingConfigError {
         "kms_key_arn or storage_master_key is required when envelopeV1 is an allowed storage format"
     )]
     MissingKey,
+    /// Attestation is requested, but no KMS key is configured.
+    #[error("kms_attestation requires kms_key_arn")]
+    AttestationWithoutKms,
+    /// Attestation is requested, but no attestation document can be fetched.
+    #[error("kms_attestation is set, but no attestation document can be fetched: {0}")]
+    Attestation(String),
     /// A KMS key is configured, but this build has no AWS KMS support.
     #[error("kms_key_arn is configured, but the `aws-kms` feature is not enabled")]
     AwsKmsDisabled,
@@ -146,16 +171,17 @@ pub enum WrappingKeyConfig {
 
 impl WrappingKeyConfig {
     /// Parses the key from the ARN of the AWS KMS key (`kms_key_arn`), an endpoint overriding
-    /// the default AWS KMS endpoint (`kms_endpoint`) and the local master key as hex
-    /// (`storage_master_key`).
+    /// the default AWS KMS endpoint (`kms_endpoint`), whether to attest KMS calls
+    /// (`kms_attestation`) and the local master key as hex (`storage_master_key`).
     ///
     /// # Errors
     ///
     /// Returns an error if `kms_key_arn` is not a full key ARN, the master key is not usable,
-    /// or both or none of them are set.
+    /// both or none of the keys are set, or `kms_attestation` is set with a master key.
     pub fn parse(
         kms_key_arn: Option<String>,
         kms_endpoint: Option<String>,
+        kms_attestation: bool,
         master_key_hex: Option<&str>,
     ) -> Result<Self, WrappingConfigError> {
         match (kms_key_arn, master_key_hex) {
@@ -163,7 +189,9 @@ impl WrappingKeyConfig {
             (Some(key_arn), None) => Ok(Self::Kms(KmsConfig {
                 key_arn: KeyArn::try_from(key_arn)?,
                 endpoint: kms_endpoint,
+                attestation: kms_attestation,
             })),
+            (None, Some(_)) if kms_attestation => Err(WrappingConfigError::AttestationWithoutKms),
             (None, Some(hex)) => LocalKeyWrapper::from_hex(hex)
                 .map(Self::Local)
                 .map_err(WrappingConfigError::InvalidMasterKey),
@@ -176,7 +204,8 @@ impl WrappingKeyConfig {
     /// # Errors
     ///
     /// Returns [`WrappingConfigError::AwsKmsDisabled`] if a KMS key is configured and the
-    /// `aws-kms` feature is not enabled.
+    /// `aws-kms` feature is not enabled, and [`WrappingConfigError::Attestation`] if
+    /// `kms_attestation` is set and an attestation document cannot be fetched.
     #[cfg_attr(
         not(feature = "aws-kms"),
         allow(
@@ -189,9 +218,16 @@ impl WrappingKeyConfig {
         match self {
             Self::Local(local) => Ok(Arc::new(local)),
             #[cfg(feature = "aws-kms")]
-            Self::Kms(kms) => Ok(Arc::new(
-                AwsKmsWrapper::new(kms.key_arn.into(), kms.endpoint).await,
-            )),
+            Self::Kms(kms) => {
+                if kms.attestation {
+                    let key = RecipientKey::generate().map_err(WrappingConfigError::Attestation)?;
+                    attestation_document(key.public_key_der())
+                        .map_err(WrappingConfigError::Attestation)?;
+                }
+                Ok(Arc::new(
+                    AwsKmsWrapper::new(kms.key_arn.into(), kms.endpoint, kms.attestation).await,
+                ))
+            }
             #[cfg(not(feature = "aws-kms"))]
             Self::Kms(_) => Err(WrappingConfigError::AwsKmsDisabled),
         }
@@ -242,15 +278,15 @@ pub(crate) fn encryption_context(data_key_id: Uuid) -> [(&'static str, String); 
     ]
 }
 
-/// Copies a KMS plaintext into a fixed-size zeroizing key, zeroizing the source buffer.
+/// Copies a data key into a fixed-size zeroizing key. The caller owns `plaintext` in a
+/// zeroizing buffer.
 #[cfg(feature = "aws-kms")]
-fn key_from_plaintext(plaintext: Vec<u8>) -> Result<Zeroizing<[u8; 32]>, KmsError> {
-    let plaintext = Zeroizing::new(plaintext);
+fn key_from_plaintext(plaintext: &[u8]) -> Result<Zeroizing<[u8; 32]>, KmsError> {
     let mut key = Zeroizing::new([0u8; 32]);
     if plaintext.len() != key.len() {
         return Err(KmsError::MalformedResponse("data key is not 32 bytes"));
     }
-    key.copy_from_slice(&plaintext);
+    key.copy_from_slice(plaintext);
     Ok(key)
 }
 
@@ -273,11 +309,19 @@ fn call_error<E: std::error::Error>(error: E) -> KmsError {
 }
 
 /// A [`DekWrapper`] backed by AWS KMS.
+///
+/// With attestation on, every `GenerateDataKey` and `Decrypt` carries a Nitro attestation
+/// document as `Recipient`, so that a key policy can require the measurement of the caller.
+/// KMS then returns the data key as a `CiphertextForRecipient`, encrypted to a key generated
+/// for that call; a `Plaintext` in the answer is never used, and an answer without a
+/// `CiphertextForRecipient` is an error. Attestation needs a Nitro Enclave or Nitro Sandbox:
+/// the document comes from `/dev/nsm`, and the call fails without it.
 #[cfg(feature = "aws-kms")]
 #[derive(Debug, Clone)]
 pub struct AwsKmsWrapper {
     client: aws_sdk_kms::Client,
     key_arn: String,
+    attestation: bool,
 }
 
 #[cfg(feature = "aws-kms")]
@@ -291,9 +335,11 @@ impl AwsKmsWrapper {
     /// Credentials come from the default AWS configuration of the environment.
     /// `endpoint` overrides the KMS endpoint URL if set.
     ///
+    /// With `attestation`, every call is attested; see [`AwsKmsWrapper`].
+    ///
     /// Every KMS operation times out after 30 s and each attempt after 10 s, so an endpoint that
     /// accepts the connection but never answers fails instead of hanging.
-    pub async fn new(key_arn: String, endpoint: Option<String>) -> Self {
+    pub async fn new(key_arn: String, endpoint: Option<String>, attestation: bool) -> Self {
         let timeouts = aws_sdk_kms::config::timeout::TimeoutConfig::builder()
             .operation_timeout(OPERATION_TIMEOUT)
             .operation_attempt_timeout(OPERATION_ATTEMPT_TIMEOUT)
@@ -313,7 +359,52 @@ impl AwsKmsWrapper {
         Self {
             client: aws_sdk_kms::Client::from_conf(client_config.build()),
             key_arn,
+            attestation,
         }
+    }
+
+    /// The recipient of an attested call: a key for this call and the attestation document over
+    /// its public key. `None` if attestation is off.
+    ///
+    /// Key and document are made for one call and never reused: the content of the envelope KMS
+    /// answers with is AES-CBC without authentication, so a key must not decrypt more than one
+    /// answer.
+    fn recipient(&self) -> Result<Option<(RecipientKey, RecipientInfo)>, KmsError> {
+        if !self.attestation {
+            return Ok(None);
+        }
+        let key = RecipientKey::generate().map_err(KmsError::Attestation)?;
+        let document = attestation_document(key.public_key_der()).map_err(KmsError::Attestation)?;
+        let info = RecipientInfo::builder()
+            .key_encryption_algorithm(KeyEncryptionMechanism::RsaesOaepSha256)
+            .attestation_document(Blob::new(document))
+            .build();
+        Ok(Some((key, info)))
+    }
+
+    /// The data key of a KMS answer.
+    ///
+    /// Attested (`recipient` is `Some`): only `ciphertext_for_recipient` is read, `plaintext` is
+    /// never used, and a missing envelope is an error. Unattested: only `plaintext` is read.
+    fn data_key(
+        recipient: Option<RecipientKey>,
+        plaintext: Option<Blob>,
+        ciphertext_for_recipient: Option<Blob>,
+    ) -> Result<Zeroizing<[u8; 32]>, KmsError> {
+        // Owned by a zeroizing buffer on every path, also when it is not used.
+        let plaintext = plaintext.map(|plaintext| Zeroizing::new(plaintext.into_inner()));
+        let plaintext = match recipient {
+            Some(recipient) => {
+                let envelope = ciphertext_for_recipient.ok_or(KmsError::MalformedResponse(
+                    "missing ciphertext for recipient",
+                ))?;
+                recipient
+                    .decrypt_envelope(envelope.as_ref())
+                    .map_err(KmsError::Attestation)?
+            }
+            None => plaintext.ok_or(KmsError::MalformedResponse("missing plaintext"))?,
+        };
+        key_from_plaintext(&plaintext)
     }
 
     /// Checks that the key reported by the KMS is exactly the configured key ARN.
@@ -353,21 +444,23 @@ impl DekWrapper for AwsKmsWrapper {
         &self,
         data_key_id: Uuid,
     ) -> Result<(Zeroizing<[u8; 32]>, Vec<u8>), KmsError> {
+        let (recipient_key, recipient) = self.recipient()?.unzip();
         let mut request = self
             .client
             .generate_data_key()
             .key_id(&self.key_arn)
-            .key_spec(aws_sdk_kms::types::DataKeySpec::Aes256);
+            .key_spec(aws_sdk_kms::types::DataKeySpec::Aes256)
+            .set_recipient(recipient);
         for (k, v) in encryption_context(data_key_id) {
             request = request.encryption_context(k, v);
         }
         let mut output = request.send().await.map_err(call_error)?;
-        let plaintext = output
-            .plaintext
-            .take()
-            .ok_or(KmsError::MalformedResponse("missing plaintext"))?;
         // Owned by a zeroizing key before any check can return early.
-        let key = key_from_plaintext(plaintext.into_inner())?;
+        let key = Self::data_key(
+            recipient_key,
+            output.plaintext.take(),
+            output.ciphertext_for_recipient.take(),
+        )?;
         self.check_key_id(output.key_id.take())?;
         let wrapped = output
             .ciphertext_blob
@@ -382,21 +475,23 @@ impl DekWrapper for AwsKmsWrapper {
         data_key_id: Uuid,
         wrapped: &[u8],
     ) -> Result<Zeroizing<[u8; 32]>, KmsError> {
+        let (recipient_key, recipient) = self.recipient()?.unzip();
         let mut request = self
             .client
             .decrypt()
             .key_id(&self.key_arn)
-            .ciphertext_blob(aws_sdk_kms::primitives::Blob::new(wrapped));
+            .ciphertext_blob(Blob::new(wrapped))
+            .set_recipient(recipient);
         for (k, v) in encryption_context(data_key_id) {
             request = request.encryption_context(k, v);
         }
         let mut output = request.send().await.map_err(call_error)?;
-        let plaintext = output
-            .plaintext
-            .take()
-            .ok_or(KmsError::MalformedResponse("missing plaintext"))?;
         // Owned by a zeroizing key before any check can return early.
-        let key = key_from_plaintext(plaintext.into_inner())?;
+        let key = Self::data_key(
+            recipient_key,
+            output.plaintext.take(),
+            output.ciphertext_for_recipient.take(),
+        )?;
         self.check_key_id(output.key_id.take())?;
         Ok(key)
     }
@@ -748,6 +843,52 @@ mod tests {
             None,
             "empty region field"
         );
+    }
+
+    #[cfg(feature = "aws-kms")]
+    #[test]
+    fn attested_answer_without_envelope_is_an_error() {
+        let recipient = RecipientKey::generate().expect("recipient key");
+        let result = AwsKmsWrapper::data_key(Some(recipient), Some(Blob::new(vec![7u8; 32])), None);
+        assert!(
+            matches!(
+                result,
+                Err(KmsError::MalformedResponse(
+                    "missing ciphertext for recipient"
+                ))
+            ),
+            "a plaintext must not stand in for the envelope"
+        );
+    }
+
+    #[cfg(feature = "aws-kms")]
+    #[test]
+    fn unattested_answer_without_plaintext_is_an_error() {
+        let result = AwsKmsWrapper::data_key(None, None, Some(Blob::new(vec![7u8; 32])));
+        assert!(
+            matches!(
+                result,
+                Err(KmsError::MalformedResponse("missing plaintext"))
+            ),
+            "an envelope must not stand in for the plaintext"
+        );
+    }
+
+    #[cfg(feature = "aws-kms")]
+    #[tokio::test]
+    async fn attestation_is_checked_when_the_wrapper_is_built() {
+        const ARN: &str = "arn:aws:kms:eu-central-1:000000000000:key/test";
+        let config =
+            WrappingKeyConfig::parse(Some(ARN.to_owned()), None, true, None).expect("valid config");
+        let Err(err) = config.wrapper().await else {
+            panic!("attestation needs /dev/nsm, which this machine must not have");
+        };
+        assert!(err.to_string().contains("/dev/nsm"), "{err}");
+
+        let config = WrappingKeyConfig::parse(Some(ARN.to_owned()), None, false, None)
+            .expect("valid config");
+        let wrapper = config.wrapper().await.expect("unattested wrapper");
+        assert_eq!(wrapper.wrapping(), WRAPPING_AWS_KMS, "wrapping");
     }
 
     #[test]
