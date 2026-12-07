@@ -14,7 +14,7 @@ publish = true
 [[bench]]
 harness = false
 name = "oprf"
-required-features = ["additive", "server"]
+required-features = ["server"]
 
 [dependencies]
 ark-babyjubjub = { workspace = true }
@@ -24,7 +24,6 @@ ark-serde-compat = { workspace = true, features = ["babyjubjub"] }
 ark-serialize = { workspace = true, features = ["derive"] }
 blake3 = { workspace = true }
 itertools = { workspace = true }
-num-bigint.workspace = true
 poseidon2 = { workspace = true, features = ["bn254", "t3", "t4", "t16"] }
 rand.workspace = true
 serde = { workspace = true, features = ["derive"] }
@@ -49,7 +48,6 @@ serde_json = { workspace = true }
 
 [features]
 default = ["server"]
-additive = []
 server = []
 
 [lints]
