@@ -7121,7 +7121,6 @@ dependencies = [
  "taceo-ark-babyjubjub",
  "taceo-oprf-core",
  "taceo-oprf-types",
- "taceo-poseidon2",
  "thiserror 2.0.21",
  "tokio",
  "tokio-tungstenite",
@@ -7144,7 +7143,6 @@ dependencies = [
  "criterion",
  "hex",
  "itertools 0.15.0",
- "num-bigint",
  "rand 0.8.6",
  "rand_chacha 0.3.1",
  "serde",
@@ -7232,7 +7230,6 @@ dependencies = [
 name = "taceo-oprf-service"
 version = "0.20.0"
 dependencies = [
- "ark-ec",
  "ark-ff 0.6.0",
  "async-trait",
  "axum",

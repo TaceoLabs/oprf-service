@@ -13,13 +13,11 @@ publish = true
 
 [dependencies]
 ark-babyjubjub = { workspace = true }
-ark-ec = { workspace = true }
 ciborium = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
 oprf-core = { package = "taceo-oprf-core", path = "../oprf-core", version = "0.6" }
 oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", default-features = false }
-poseidon2 = { workspace = true }
 reqwest = { workspace = true, features = ["json"] }
 serde = { workspace = true }
 thiserror = { workspace = true }
@@ -28,6 +26,7 @@ url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
+ark-ec = { workspace = true }
 axum = { workspace = true }
 axum-test = { workspace = true, features = ["ws"] }
 rand.workspace = true
