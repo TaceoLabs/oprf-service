@@ -16,6 +16,7 @@
 //! For the simple additive variant, see the `super::additive` submodule in this crate.
 //!
 //! Secret state wrappers purposefully do not implement `Debug` or `Clone` to avoid accidental leakage.
+use crate::babyjubjub::BabyJubJub;
 use crate::ddlog_equality::{
     DLogEqualityCommitments, DLogEqualityProofShare, DLogEqualitySession,
     PartialDLogEqualityCommitments,
@@ -174,7 +175,7 @@ impl DLogCommitmentsShamir {
             commitments.len(),
             "Number of commitments must match number of contributing parties"
         );
-        let lagrange = crate::shamir::lagrange_from_coeff(&contributing_parties);
+        let lagrange = crate::shamir::lagrange_from_coeff::<BabyJubJub>(&contributing_parties);
 
         let c = Projective::msm_unchecked(
             &commitments.iter().map(|comm| comm.0.c).collect::<Vec<_>>(),
@@ -346,7 +347,7 @@ mod tests {
                 x_,
                 public_key,
                 challenge.clone(),
-                shamir::single_lagrange_from_coeff(*server_idx, &used_parties),
+                shamir::single_lagrange_from_coeff::<BabyJubJub>(*server_idx, &used_parties),
             );
             used_proofs.push(proof);
         }

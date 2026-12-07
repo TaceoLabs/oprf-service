@@ -11,6 +11,7 @@ use rand_chacha::ChaCha20Rng;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use taceo_oprf_core::{
+    babyjubjub::BabyJubJub,
     ddlog_equality::shamir::{
         DLogCommitmentsShamir, DLogProofShareShamir, DLogSessionShamir, DLogShareShamir,
         PartialDLogCommitmentsShamir,
@@ -210,7 +211,7 @@ fn threshold_run() -> Value {
                 share.clone(),
                 public_key,
                 commitments.clone(),
-                shamir::single_lagrange_from_coeff(id, &USED_PARTIES),
+                shamir::single_lagrange_from_coeff::<BabyJubJub>(id, &USED_PARTIES),
             )
         })
         .collect::<Vec<_>>();

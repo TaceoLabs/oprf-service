@@ -1266,7 +1266,9 @@ mod tests {
                     share,
                     oprf_public_key.inner(),
                     challenge.clone(),
-                    shamir::single_lagrange_from_coeff(id, &parties),
+                    shamir::single_lagrange_from_coeff::<oprf_core::babyjubjub::BabyJubJub>(
+                        id, &parties,
+                    ),
                 )
             })
             .collect();

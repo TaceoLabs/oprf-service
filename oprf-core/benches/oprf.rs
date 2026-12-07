@@ -10,6 +10,7 @@ use circom_types::groth16::{Proof as Groth16Proof, PublicInput};
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use rand::seq::IteratorRandom;
 use taceo_oprf_core::{
+    babyjubjub::BabyJubJub,
     ddlog_equality::{
         additive::{DLogCommitmentsAdditive, DLogSessionAdditive},
         shamir::{DLogCommitmentsShamir, DLogSessionShamir},
@@ -184,7 +185,8 @@ fn ddlog_bench(c: &mut Criterion) {
                 (session, challenge)
             },
             |(session, challenge)| {
-                let lagrange = shamir::single_lagrange_from_coeff(1, &participating_parties);
+                let lagrange =
+                    shamir::single_lagrange_from_coeff::<BabyJubJub>(1, &participating_parties);
                 session.challenge(session_id, x.into(), pk, challenge, lagrange)
             },
             BatchSize::SmallInput,
