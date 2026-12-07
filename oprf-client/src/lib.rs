@@ -1005,8 +1005,12 @@ pub async fn fetch_oprf_public_key(
 
 #[cfg(test)]
 mod tests {
-    use ark_ec::AdditiveGroup;
-    use rand::Rng;
+    use ark_ec::{AdditiveGroup, CurveGroup as _};
+    use oprf_core::{
+        ddlog_equality::shamir::{DLogSessionShamir, DLogShareShamir},
+        shamir,
+    };
+    use rand::{Rng, SeedableRng as _};
 
     use super::*;
     #[test]
@@ -1222,6 +1226,73 @@ mod tests {
         assert!(
             matches!(is_error, super::Error::NonUniqueServices),
             "Should be Error::NonUniqueServices"
+        );
+    }
+
+    #[test]
+    fn test_output_matches_core_finalize_query() {
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        let parties = [1_u16, 2];
+        let poly: [ark_babyjubjub::Fr; 2] = rng.r#gen();
+        let oprf_public_key = OprfPublicKey::new(
+            (ark_babyjubjub::EdwardsAffine::generator() * poly[0]).into_affine(),
+        );
+        let query = ark_babyjubjub::Fq::from(42);
+        let domain_separator = ark_babyjubjub::Fq::from(7);
+        let blinding_factor = BlindingFactor::rand(&mut rng);
+        let blinded_request = oprf_core::oprf::client::blind_query(query, blinding_factor);
+        let request_id = Uuid::from_u128(1);
+
+        let shares =
+            parties.map(|id| DLogShareShamir::from(shamir::evaluate_poly(&poly, id.into())));
+        let (sessions, commitments): (Vec<_>, Vec<_>) = shares
+            .iter()
+            .map(|share| {
+                DLogSessionShamir::partial_commitments(
+                    blinded_request.blinded_query(),
+                    share.clone(),
+                    &mut rng,
+                )
+            })
+            .unzip();
+        let challenge = DLogCommitmentsShamir::combine_commitments(&commitments, parties.to_vec());
+        let responses = sessions
+            .into_iter()
+            .zip(shares)
+            .zip(parties)
+            .map(|((session, share), id)| {
+                session.challenge(
+                    request_id,
+                    share,
+                    oprf_public_key.inner(),
+                    challenge.clone(),
+                    shamir::single_lagrange_from_coeff(id, &parties),
+                )
+            })
+            .collect();
+
+        let expected_output = oprf_core::oprf::client::finalize_query(
+            query,
+            &BlindedOprfResponse::new(challenge.blinded_response()),
+            &blinding_factor.prepare(),
+            domain_separator,
+        );
+        let output = finalize_distributed_oprf(FinalizeDistributedOprfArgs {
+            request_id,
+            query,
+            blinding_factor,
+            domain_separator,
+            blinded_request,
+            challenge,
+            responses,
+            oprf_public_key,
+            epoch: ShareEpoch::default(),
+        })
+        .expect("proof verifies")
+        .output;
+        assert_eq!(
+            output, expected_output,
+            "client output must equal core's finalize_query"
         );
     }
 }
