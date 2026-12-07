@@ -7,10 +7,6 @@
 //!
 //! KMS sends indefinite-length BER, which DER parsers reject, so this module carries a small
 //! BER reader that understands exactly what the envelope needs.
-#![allow(
-    dead_code,
-    reason = "used by the attested KMS wrapper, which the next commit adds"
-)]
 
 use aws_lc_rs::cipher::{AES_256, DecryptionContext, PaddedBlockDecryptingKey, UnboundCipherKey};
 use aws_lc_rs::encoding::AsDer as _;

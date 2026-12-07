@@ -414,7 +414,8 @@ mod tests {
     fn envelope(mode: EnvelopeMode) -> StorageConfig {
         StorageConfig::Envelope {
             mode,
-            key: WrappingKeyConfig::parse(Some(KEY_ARN.to_owned()), None, None).expect("valid ARN"),
+            key: WrappingKeyConfig::parse(Some(KEY_ARN.to_owned()), None, false, None)
+                .expect("valid ARN"),
         }
     }
 
@@ -428,6 +429,10 @@ mod tests {
         );
         assert_eq!(
             parse(json!({ "storage_master_key": MASTER_KEY })),
+            Ok(StorageConfig::Direct)
+        );
+        assert_eq!(
+            parse(json!({ "kms_key_arn": KEY_ARN, "kms_attestation": true })),
             Ok(StorageConfig::Direct)
         );
         for (allowed, write, mode) in [
