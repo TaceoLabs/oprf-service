@@ -21,7 +21,7 @@ use circom_types::{ark_bn254::Bn254, groth16::Proof};
 use oprf_core::ddlog_equality::shamir::DLogShareShamir;
 use serde::{Deserialize, Serialize};
 
-use crate::{ShareEpoch, api::OprfPublicKeyWithEpoch};
+use crate::{Curve, ShareEpoch, api::OprfPublicKeyWithEpoch};
 
 /// The party id of the OPRF node.
 #[derive(Debug, Clone, Serialize, Deserialize, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -240,7 +240,7 @@ impl From<PartyId> for u16 {
 /// * The [`ShareEpoch`].
 #[derive(Clone, Serialize, Deserialize)]
 pub struct OprfKeyMaterial {
-    share: DLogShareShamir,
+    share: DLogShareShamir<Curve>,
     oprf_public_key: OprfPublicKey,
     epoch: ShareEpoch,
 }
@@ -259,7 +259,7 @@ impl OprfKeyMaterial {
     /// Creates a new [`OprfKeyMaterial`] from the provided [`DLogShareShamir`], [`OprfPublicKey`], and [`ShareEpoch`].
     #[must_use]
     pub const fn new(
-        share: DLogShareShamir,
+        share: DLogShareShamir<Curve>,
         oprf_public_key: OprfPublicKey,
         epoch: ShareEpoch,
     ) -> Self {
@@ -278,7 +278,7 @@ impl OprfKeyMaterial {
 
     /// Returns the [`DLogShareShamir`].
     #[must_use]
-    pub fn share(&self) -> DLogShareShamir {
+    pub fn share(&self) -> DLogShareShamir<Curve> {
         self.share.clone()
     }
 

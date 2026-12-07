@@ -10,18 +10,20 @@ use std::{borrow::Cow, fmt, sync::Arc};
 
 use async_trait::async_trait;
 use http::HeaderName;
-use oprf_core::ddlog_equality::shamir::{
-    DLogCommitmentsShamir, DLogProofShareShamir, PartialDLogCommitmentsShamir,
+use oprf_core::{
+    babyjubjub::Point,
+    ciphersuite::Ciphersuite as _,
+    ddlog_equality::shamir::{
+        DLogCommitmentsShamir, DLogProofShareShamir, PartialDLogCommitmentsShamir,
+    },
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     crypto::{OprfPublicKey, PartyId},
 };
-
-use ark_serde_compat::babyjubjub;
 
 /// Maximum byte length allowed for a WebSocket close frame message, per the RFC.
 pub const CLOSE_FRAME_MAX_LENGTH: usize = 123;
@@ -209,8 +211,11 @@ pub struct OprfRequest<OprfRequestAuth> {
     /// Unique ID of the request (used to correlate responses).
     pub request_id: Uuid,
     /// Input point `B` of the OPRF, serialized as a `BabyJubJub` affine point.
-    #[serde(with = "babyjubjub::affine")]
-    pub blinded_query: ark_babyjubjub::EdwardsAffine,
+    #[serde(
+        serialize_with = "Curve::serialize_element",
+        deserialize_with = "Curve::deserialize_element"
+    )]
+    pub blinded_query: Point,
     /// The additional authentication info for this request
     pub auth: OprfRequestAuth,
 }
@@ -219,7 +224,7 @@ pub struct OprfRequest<OprfRequestAuth> {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct OprfResponse {
     /// Server’s partial commitments for the discrete log equality proof.
-    pub commitments: PartialDLogCommitmentsShamir,
+    pub commitments: PartialDLogCommitmentsShamir<Curve>,
     /// The party ID of the node
     pub party_id: PartyId,
     /// The [`OprfPublicKeyWithEpoch`].
@@ -230,9 +235,9 @@ pub struct OprfResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DelegateOprfResponse {
     /// The `DLog` equality challenge based on the commitments received from the services.
-    pub challenge: DLogCommitmentsShamir,
+    pub challenge: DLogCommitmentsShamir<Curve>,
     /// The `DLog` equality proof shares received from the services.
-    pub responses: Vec<DLogProofShareShamir>,
+    pub responses: Vec<DLogProofShareShamir<Curve>>,
     /// The [`OprfPublicKeyWithEpoch`].
     pub oprf_pub_key_with_epoch: OprfPublicKeyWithEpoch,
 }
@@ -241,7 +246,10 @@ impl<OprfReqestAuth> fmt::Debug for OprfRequest<OprfReqestAuth> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("OprfRequest")
             .field("req_id", &self.request_id)
-            .field("blinded_query", &self.blinded_query.to_string())
+            .field(
+                "blinded_query",
+                &ark_babyjubjub::EdwardsAffine::from(self.blinded_query).to_string(),
+            )
             .finish()
     }
 }

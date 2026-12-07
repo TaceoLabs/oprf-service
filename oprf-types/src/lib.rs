@@ -28,6 +28,9 @@ use serde::{Deserialize, Serialize};
 pub use ark_babyjubjub;
 pub use async_trait;
 
+/// The ciphersuite the OPRF protocol is instantiated with.
+pub type Curve = oprf_core::babyjubjub::BabyJubJub;
+
 pub mod api;
 #[cfg(feature = "chain")]
 pub mod chain;
