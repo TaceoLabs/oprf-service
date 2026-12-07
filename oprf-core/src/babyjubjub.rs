@@ -138,8 +138,17 @@ impl Ciphersuite for BabyJubJub {
 }
 
 /// A point in the prime-order subgroup of `BabyJubJub`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Point(EdwardsProjective);
+
+// The projective coordinates depend on the scalars a point was computed from, so only the affine form may be shown.
+impl fmt::Debug for Point {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Point")
+            .field(&EdwardsAffine::from(*self))
+            .finish()
+    }
+}
 
 impl Point {
     /// The affine coordinates, as used for SNARK public inputs.
@@ -211,5 +220,13 @@ mod tests {
         Point::try_from(EdwardsAffine::zero()).expect("identity is valid");
         Point::try_from(outside_subgroup).expect_err("point is outside the subgroup");
         Point::try_from(off_curve).expect_err("point is off the curve");
+    }
+
+    #[test]
+    fn debug_output_is_independent_of_the_representation() {
+        let computed = BabyJubJub::generator() * Fr::from(42);
+        let decoded = Point::try_from(EdwardsAffine::from(computed)).expect("point is valid");
+        assert_ne!(computed.0.z, decoded.0.z, "representations must differ");
+        assert_eq!(format!("{computed:?}"), format!("{decoded:?}"));
     }
 }
