@@ -1,8 +1,4 @@
-use std::vec;
-
-use ark_babyjubjub::{EdwardsAffine, EdwardsProjective};
 use ark_bn254::Bn254;
-use ark_ec::{CurveGroup, PrimeGroup};
 use ark_ff::{AdditiveGroup, UniformRand};
 use ark_groth16::{Groth16, Proof};
 use ark_serialize::CanonicalDeserialize;
@@ -10,18 +6,20 @@ use circom_types::groth16::{Proof as Groth16Proof, PublicInput};
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
 use rand::seq::IteratorRandom;
 use taceo_oprf_core::{
-    babyjubjub::BabyJubJub,
-    ddlog_equality::{
-        additive::{DLogCommitmentsAdditive, DLogSessionAdditive},
-        shamir::{DLogCommitmentsShamir, DLogSessionShamir},
-    },
-    oprf::{
-        self, BlindingFactor,
-        server::{OprfKey, OprfServer},
-    },
+    babyjubjub::{BabyJubJub, Point},
+    ciphersuite::Ciphersuite as _,
+    ddlog_equality::shamir as ddlog,
+    oprf::{self, server},
     shamir,
 };
 use uuid::Uuid;
+
+type DLogShareShamir = ddlog::DLogShareShamir<BabyJubJub>;
+type DLogSessionShamir = ddlog::DLogSessionShamir<BabyJubJub>;
+type DLogCommitmentsShamir = ddlog::DLogCommitmentsShamir<BabyJubJub>;
+type BlindingFactor = oprf::BlindingFactor<BabyJubJub>;
+type OprfKey = server::OprfKey<BabyJubJub>;
+type OprfServer = server::OprfServer<BabyJubJub>;
 
 const VK_BYTES: &[u8] = include_bytes!("vk.bin");
 const PROOF_JSON: &str = include_str!("proof.json");
@@ -47,7 +45,7 @@ fn oprf_bench(c: &mut Criterion) {
         let query = ark_babyjubjub::Fq::rand(rng);
         let blinding_factor = BlindingFactor::rand(rng);
 
-        b.iter(|| oprf::client::blind_query(query, blinding_factor));
+        b.iter(|| oprf::client::blind_query(&query, blinding_factor));
     });
 
     c.bench_function("OPRF Client Proof Verify", |b| {
@@ -67,7 +65,7 @@ fn oprf_bench(c: &mut Criterion) {
             || {
                 let blinding_factor = BlindingFactor::rand(rng);
                 let q = ark_babyjubjub::Fq::rand(rng);
-                oprf::client::blind_query(q, blinding_factor)
+                oprf::client::blind_query(&q, blinding_factor).expect("can blind query")
             },
             |query| server.answer_query(&query),
             BatchSize::SmallInput,
@@ -80,7 +78,7 @@ fn oprf_bench(c: &mut Criterion) {
         let server = OprfServer::new(key);
         let blinding_factor = BlindingFactor::rand(rng);
         let q = ark_babyjubjub::Fq::rand(rng);
-        let query = oprf::client::blind_query(q, blinding_factor);
+        let query = oprf::client::blind_query(&q, blinding_factor).expect("can blind query");
 
         b.iter(|| server.answer_query_with_proof(&query));
     });
@@ -94,14 +92,14 @@ fn oprf_bench(c: &mut Criterion) {
             || {
                 let blinding_factor = BlindingFactor::rand(rng);
                 let q = ark_babyjubjub::Fq::rand(rng);
-                let query = oprf::client::blind_query(q, blinding_factor);
+                let query =
+                    oprf::client::blind_query(&q, blinding_factor).expect("can blind query");
                 let blinding = blinding_factor.prepare();
                 let response = server.answer_query(&query);
                 (q, response, blinding)
             },
             |(q, response, blinding)| {
-                // Call the OPRF evaluate function here
-                oprf::client::finalize_query(q, &response, &blinding, ark_babyjubjub::Fq::ZERO)
+                oprf::client::finalize_query(&q, &response, &blinding, &ark_babyjubjub::Fq::ZERO)
             },
             BatchSize::SmallInput,
         );
@@ -116,68 +114,47 @@ fn oprf_bench(c: &mut Criterion) {
             || {
                 let blinding_factor = BlindingFactor::rand(rng);
                 let q = ark_babyjubjub::Fq::rand(rng);
-                let query = oprf::client::blind_query(q, blinding_factor);
+                let query =
+                    oprf::client::blind_query(&q, blinding_factor).expect("can blind query");
                 let blinding = blinding_factor.prepare();
                 let (response, proof) = server.answer_query_with_proof(&query);
                 (q, response, proof, blinding)
             },
             |(q, response, proof, blinding)| {
-                // Call the OPRF evaluate function here
                 oprf::client::finalize_query_and_verify_proof(
                     pk,
-                    q,
+                    &q,
                     &response,
                     &proof,
                     &blinding,
-                    ark_babyjubjub::Fq::ZERO,
+                    &ark_babyjubjub::Fq::ZERO,
                 )
             },
             BatchSize::SmallInput,
         );
     });
 }
-#[allow(
-    clippy::too_many_lines,
-    reason = "Keeping related benchmark cases together makes comparisons easier"
-)]
 fn ddlog_bench(c: &mut Criterion) {
     c.bench_function("DDLOG/Server/Phase1", |b| {
         let rng = &mut rand::thread_rng();
         let x = ark_babyjubjub::Fr::rand(rng);
-        let point = EdwardsAffine::rand(rng);
+        let point = random_point(rng);
 
-        b.iter(|| DLogSessionAdditive::partial_commitments(point, x.into(), rng));
-    });
-    c.bench_function("DDLOG/Server/Phase2", |b| {
-        let rng = &mut rand::thread_rng();
-        let x = ark_babyjubjub::Fr::rand(rng);
-        let point = EdwardsAffine::rand(rng);
-        let pk = (EdwardsProjective::generator() * x).into_affine();
-        let session_id = Uuid::new_v4();
-
-        b.iter_batched(
-            || {
-                let (session, comm) =
-                    DLogSessionAdditive::partial_commitments(point, x.into(), rng);
-                let challenge = DLogCommitmentsAdditive::combine_commitments(&[(1, comm)]);
-                (session, challenge)
-            },
-            |(session, challenge)| session.challenge(session_id, x.into(), pk, challenge),
-            BatchSize::SmallInput,
-        );
+        b.iter(|| DLogSessionShamir::partial_commitments(point, DLogShareShamir::new(x), rng));
     });
     c.bench_function("DDLOG/Server/Phase2Shamir", |b| {
         let rng = &mut rand::thread_rng();
         let x = ark_babyjubjub::Fr::rand(rng);
-        let point = EdwardsAffine::rand(rng);
-        let pk = (EdwardsProjective::generator() * x).into_affine();
+        let point = random_point(rng);
+        let pk = BabyJubJub::generator() * x;
 
         let session_id = Uuid::new_v4();
         let participating_parties = vec![1, 2, 3];
 
         b.iter_batched(
             || {
-                let (session, comm) = DLogSessionShamir::partial_commitments(point, x.into(), rng);
+                let (session, comm) =
+                    DLogSessionShamir::partial_commitments(point, DLogShareShamir::new(x), rng);
                 let challenge = DLogCommitmentsShamir::combine_commitments(
                     &[comm.clone(), comm.clone(), comm],
                     vec![1, 2, 3],
@@ -187,66 +164,21 @@ fn ddlog_bench(c: &mut Criterion) {
             |(session, challenge)| {
                 let lagrange =
                     shamir::single_lagrange_from_coeff::<BabyJubJub>(1, &participating_parties);
-                session.challenge(session_id, x.into(), pk, challenge, lagrange)
+                session.challenge(session_id, DLogShareShamir::new(x), pk, challenge, lagrange)
             },
             BatchSize::SmallInput,
         );
     });
     for set_size in [3, 5, 7, 10, 20, 30] {
-        c.bench_function(&format!("DDLOG/Client/Phase1 (t={set_size})"), |b| {
-            let rng = &mut rand::thread_rng();
-            let x = ark_babyjubjub::Fr::rand(rng);
-            let point = EdwardsAffine::rand(rng);
-
-            b.iter_batched(
-                || {
-                    let (_session, comm) =
-                        DLogSessionAdditive::partial_commitments(point, x.into(), rng);
-                    vec![(1, comm); set_size]
-                },
-                |commitments| DLogCommitmentsAdditive::combine_commitments(&commitments),
-                BatchSize::SmallInput,
-            );
-        });
-        c.bench_function(&format!("DDLOG/Client/Phase2 (t={set_size})"), |b| {
-            let rng = &mut rand::thread_rng();
-            let x = ark_babyjubjub::Fr::rand(rng);
-            let point = EdwardsAffine::rand(rng);
-            let pk = (EdwardsProjective::generator() * x).into_affine();
-            let session_id = Uuid::new_v4();
-
-            b.iter_batched(
-                || {
-                    let (sessions, commitments) = (0..set_size)
-                        .map(|i| {
-                            let (session, comm) =
-                                DLogSessionAdditive::partial_commitments(point, x.into(), rng);
-                            let party_id = u16::try_from(i + 1).expect("benchmark set fits in u16");
-                            (session, (party_id, comm))
-                        })
-                        .collect::<(Vec<_>, Vec<_>)>();
-                    let challenge = DLogCommitmentsAdditive::combine_commitments(&commitments);
-                    let responses = sessions
-                        .into_iter()
-                        .map(|s| s.challenge(session_id, x.into(), pk, challenge.clone()))
-                        .collect::<Vec<_>>();
-                    (challenge, responses)
-                },
-                |(challenge, responses)| {
-                    challenge.combine_proofs(session_id, &responses, pk, point)
-                },
-                BatchSize::SmallInput,
-            );
-        });
         c.bench_function(&format!("DDLOG/Client/Phase1Shamir (t={set_size})"), |b| {
             let rng = &mut rand::thread_rng();
             let x = ark_babyjubjub::Fr::rand(rng);
-            let point = EdwardsAffine::rand(rng);
+            let point = random_point(rng);
 
             b.iter_batched(
                 || {
                     let (_session, comm) =
-                        DLogSessionShamir::partial_commitments(point, x.into(), rng);
+                        DLogSessionShamir::partial_commitments(point, DLogShareShamir::new(x), rng);
                     let party_count =
                         u16::try_from(set_size * 2).expect("benchmark set fits in u16");
                     let used_parties = (1..=party_count).choose_multiple(rng, set_size);
@@ -259,6 +191,10 @@ fn ddlog_bench(c: &mut Criterion) {
             );
         });
     }
+}
+
+fn random_point(rng: &mut impl rand::Rng) -> Point {
+    BabyJubJub::generator() * ark_babyjubjub::Fr::rand(rng)
 }
 
 criterion_group!(benches, oprf_bench, ddlog_bench);
