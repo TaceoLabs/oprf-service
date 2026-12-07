@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::PgPool;
 use taceo_oprf::client::Connector;
 use taceo_oprf::core::{
+    ciphersuite::Ciphersuite as _,
     ddlog_equality::shamir::{DLogCommitmentsShamir, DLogProofShareShamir, DLogShareShamir},
     oprf::BlindingFactor,
 };
@@ -31,7 +32,7 @@ use taceo_oprf::service::{
     },
 };
 use taceo_oprf::types::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     api::{
         OprfPublicKeyWithEpoch, OprfRequest, OprfRequestAuthenticator,
         OprfRequestAuthenticatorError, OprfResponse,
@@ -295,7 +296,7 @@ impl TestNode {
         let mut ws = self.send_success_init_request(format, &mut rng).await;
         ws_send(&mut ws, &random_challenge(&mut rng, vec![1, 2]), format).await;
         // Can deserialize
-        let _response = ws_recv::<DLogProofShareShamir>(&mut ws, format).await;
+        let _response = ws_recv::<DLogProofShareShamir<Curve>>(&mut ws, format).await;
     }
 
     pub async fn has_key(
@@ -403,7 +404,7 @@ impl TestNode {
         epoch: ShareEpoch,
         rng: &mut R,
     ) -> eyre::Result<()> {
-        let share = DLogShareShamir::from(ark_babyjubjub::Fr::rand(rng));
+        let share = DLogShareShamir::<Curve>::new(ark_babyjubjub::Fr::rand(rng));
         let public_key = OprfPublicKey::new(rng.r#gen());
         self.add_key_material_with_id_epoch_and_share(key_id, epoch, share, public_key)
             .await
@@ -413,7 +414,7 @@ impl TestNode {
         &self,
         key_id: OprfKeyId,
         epoch: ShareEpoch,
-        share: DLogShareShamir,
+        share: DLogShareShamir<Curve>,
         public_key: OprfPublicKey,
     ) -> eyre::Result<()> {
         crate::setup::insert_key_material(&self.pool, key_id, epoch, share, public_key).await
@@ -441,7 +442,7 @@ fn generate_shamir_shares<R: Rng + CryptoRng>(
     threshold: usize,
     n: usize,
     rng: &mut R,
-) -> (OprfPublicKey, Vec<DLogShareShamir>) {
+) -> (OprfPublicKey, Vec<DLogShareShamir<Curve>>) {
     let poly: Vec<ark_babyjubjub::Fr> = (0..threshold)
         .map(|_| ark_babyjubjub::Fr::rand(rng))
         .collect();
@@ -449,7 +450,7 @@ fn generate_shamir_shares<R: Rng + CryptoRng>(
         OprfPublicKey::new((ark_babyjubjub::EdwardsAffine::generator() * poly[0]).into_affine());
     let shares = (1..=n)
         .map(|x| {
-            DLogShareShamir::from(taceo_oprf::core::shamir::evaluate_poly(
+            DLogShareShamir::<Curve>::new(taceo_oprf::core::shamir::evaluate_poly(
                 &poly,
                 ark_babyjubjub::Fr::from(x as u64),
             ))
@@ -520,9 +521,10 @@ pub fn request_with_id<R: Rng + CryptoRng>(
     oprf_key_id: OprfKeyId,
     rng: &mut R,
 ) -> OprfRequest<ConfigurableTestRequestAuth> {
-    let blinding_factor = BlindingFactor::rand(rng);
+    let blinding_factor = BlindingFactor::<Curve>::rand(rng);
     let query = ark_babyjubjub::Fq::rand(rng);
-    let blinded_request = taceo_oprf::core::oprf::client::blind_query(query, blinding_factor);
+    let blinded_request = taceo_oprf::core::oprf::client::blind_query(&query, blinding_factor)
+        .expect("BabyJubJub accepts every query");
     OprfRequest {
         request_id: Uuid::new_v4(),
         blinded_query: blinded_request.blinded_query(),
@@ -556,13 +558,14 @@ pub async fn ws_recv<T: DeserializeOwned>(ws: &mut TestWebSocket, format: WireFo
 pub fn random_challenge<R: Rng + CryptoRng>(
     rng: &mut R,
     contributing_parties: Vec<u16>,
-) -> DLogCommitmentsShamir {
+) -> DLogCommitmentsShamir<Curve> {
+    let mut random_point = || Curve::generator() * ark_babyjubjub::Fr::rand(rng);
     DLogCommitmentsShamir::new(
-        ark_babyjubjub::EdwardsAffine::rand(rng),
-        ark_babyjubjub::EdwardsAffine::rand(rng),
-        ark_babyjubjub::EdwardsAffine::rand(rng),
-        ark_babyjubjub::EdwardsAffine::rand(rng),
-        ark_babyjubjub::EdwardsAffine::rand(rng),
+        random_point(),
+        random_point(),
+        random_point(),
+        random_point(),
+        random_point(),
         contributing_parties,
     )
 }

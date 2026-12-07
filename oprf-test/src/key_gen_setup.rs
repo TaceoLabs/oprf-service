@@ -22,7 +22,7 @@ use oprf_key_gen::postgres::{PostgresDb, Storage};
 use rand::{CryptoRng, Rng};
 use sqlx::PgPool;
 use taceo_oprf::core::ddlog_equality::shamir::DLogShareShamir;
-use taceo_oprf::types::{OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
+use taceo_oprf::types::{Curve, OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
 use tokio_util::sync::CancellationToken;
 
 pub struct TestKeyGenConfig {
@@ -269,7 +269,7 @@ impl TestKeyGen {
         epoch: ShareEpoch,
         rng: &mut R,
     ) -> eyre::Result<()> {
-        let share = DLogShareShamir::from(ark_babyjubjub::Fr::rand(rng));
+        let share = DLogShareShamir::<Curve>::new(ark_babyjubjub::Fr::rand(rng));
         let public_key = OprfPublicKey::new(rng.r#gen());
         crate::setup::insert_key_material(&self.pool, key_id, epoch, share, public_key).await
     }

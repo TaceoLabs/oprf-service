@@ -20,7 +20,9 @@ use oprf_core::{
     ddlog_equality::shamir::{DLogCommitmentsShamir, DLogProofShareShamir},
     oprf::BlindedOprfRequest,
 };
-use oprf_types::{OprfKeyId, ShareEpoch, api::OprfRequest, async_trait, crypto::OprfPublicKey};
+use oprf_types::{
+    Curve, OprfKeyId, ShareEpoch, api::OprfRequest, async_trait, crypto::OprfPublicKey,
+};
 use rand::{CryptoRng, Rng, SeedableRng};
 use rustls::{ClientConfig, RootCertStore};
 use secrecy::ExposeSecret as _;
@@ -71,7 +73,7 @@ pub trait DevClient: Send + Sync + 'static {
 
 pub struct StressTestItem<OprfRequestAuth> {
     pub request_id: Uuid,
-    pub blinded_query: BlindedOprfRequest,
+    pub blinded_query: BlindedOprfRequest<Curve>,
     pub init_request: OprfRequest<OprfRequestAuth>,
     pub auth_module: String,
 }
@@ -121,7 +123,7 @@ pub async fn send_init_requests<OprfRequestAuth: Clone + Serialize + Send + 'sta
     requests: HashMap<Uuid, (OprfRequest<OprfRequestAuth>, String)>,
 ) -> eyre::Result<(
     HashMap<Uuid, OprfSessions>,
-    HashMap<Uuid, DLogCommitmentsShamir>,
+    HashMap<Uuid, DLogCommitmentsShamir<Curve>>,
 )> {
     tracing::info!("start sending init requests..");
     let n = requests.len();
@@ -182,8 +184,8 @@ pub async fn send_init_requests<OprfRequestAuth: Clone + Serialize + Send + 'sta
 pub async fn send_finish_requests(
     mut sessions: HashMap<Uuid, OprfSessions>,
     sequential: bool,
-    requests: HashMap<Uuid, DLogCommitmentsShamir>,
-) -> eyre::Result<HashMap<Uuid, Vec<DLogProofShareShamir>>> {
+    requests: HashMap<Uuid, DLogCommitmentsShamir<Curve>>,
+) -> eyre::Result<HashMap<Uuid, Vec<DLogProofShareShamir<Curve>>>> {
     tracing::info!("start sending finish requests..");
     let n = requests.len();
     let mut finish_results = JoinSet::new();
