@@ -287,7 +287,8 @@ impl AwsKmsWrapper {
     /// `key_arn` must be the full key ARN, not an alias or a bare key id: every KMS response is
     /// checked against it and a mismatch fails with [`KmsError::KeyIdMismatch`].
     ///
-    /// Region and credentials come from the default AWS configuration of the environment.
+    /// The client calls the region named in `key_arn`, whatever region the process runs in.
+    /// Credentials come from the default AWS configuration of the environment.
     /// `endpoint` overrides the KMS endpoint URL if set.
     ///
     /// Every KMS operation times out after 30 s and each attempt after 10 s, so an endpoint that
@@ -303,8 +304,14 @@ impl AwsKmsWrapper {
             loader = loader.endpoint_url(endpoint);
         }
         let config = loader.load().await;
+        // Only the KMS client gets the key's region; the shared configuration, and with it the
+        // credential resolution, keeps the region of the environment.
+        let mut client_config = aws_sdk_kms::config::Builder::from(&config);
+        if let Some(region) = key_region(&key_arn) {
+            client_config = client_config.region(aws_config::Region::new(region.to_owned()));
+        }
         Self {
-            client: aws_sdk_kms::Client::new(&config),
+            client: aws_sdk_kms::Client::from_conf(client_config.build()),
             key_arn,
         }
     }
@@ -320,6 +327,15 @@ impl AwsKmsWrapper {
         }
         Ok(())
     }
+}
+
+/// The region field of a key ARN, `None` if it is empty or absent.
+#[cfg(feature = "aws-kms")]
+fn key_region(key_arn: &str) -> Option<&str> {
+    key_arn
+        .split(':')
+        .nth(3)
+        .filter(|region| !region.is_empty())
 }
 
 #[cfg(feature = "aws-kms")]
@@ -718,6 +734,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[cfg(feature = "aws-kms")]
+    #[test]
+    fn key_region_is_the_arn_region() {
+        assert_eq!(
+            key_region("arn:aws:kms:eu-central-1:111122223333:key/abc"),
+            Some("eu-central-1")
+        );
+        assert_eq!(
+            key_region("arn:aws:kms::111122223333:key/abc"),
+            None,
+            "empty region field"
+        );
     }
 
     #[test]
