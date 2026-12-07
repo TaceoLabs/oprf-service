@@ -13,15 +13,16 @@
 use core::fmt;
 use std::collections::{HashMap, HashSet};
 
-use ark_ec::AffineRepr as _;
 use futures::stream::{FuturesUnordered, StreamExt as _};
 use oprf_core::{
+    babyjubjub::Point,
+    ciphersuite::Ciphersuite as _,
     ddlog_equality::shamir::{DLogCommitmentsShamir, DLogProofShareShamir},
     dlog_equality::DLogEqualityProof,
     oprf::{BlindedOprfRequest, BlindedOprfResponse, BlindingFactor},
 };
 use oprf_types::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     api::{DelegateOprfResponse, OprfErrorKind, OprfPublicKeyWithEpoch, OprfRequest},
     crypto::OprfPublicKey,
 };
@@ -451,7 +452,7 @@ pub struct VerifiableOprfOutput {
     /// The generated OPRF output.
     pub output: ark_babyjubjub::Fq,
     /// The `DLog` equality proof.
-    pub dlog_proof: DLogEqualityProof,
+    pub dlog_proof: DLogEqualityProof<Curve>,
     /// The blinded OPRF request.
     pub blinded_request: ark_babyjubjub::EdwardsAffine,
     /// The blinded OPRF response.
@@ -521,7 +522,7 @@ pub async fn distributed_oprf<OprfRequestAuth>(
     services: &[Uri],
     threshold: usize,
     query: ark_babyjubjub::Fq,
-    blinding_factor: BlindingFactor,
+    blinding_factor: BlindingFactor<Curve>,
     domain_separator: ark_babyjubjub::Fq,
     auth: OprfRequestAuth,
     connector: Connector,
@@ -536,7 +537,7 @@ where
     distributed_oprf_span.record("request_id", request_id.to_string());
     tracing::debug!("starting with request id: {request_id}");
 
-    let blinded_request = oprf_core::oprf::client::blind_query(query, blinding_factor);
+    let blinded_request = blind_query(query, blinding_factor);
     let oprf_req = OprfRequest {
         request_id,
         blinded_query: blinded_request.blinded_query(),
@@ -608,7 +609,7 @@ where
 pub async fn delegate_distributed_oprf<OprfRequestAuth>(
     service: &Url,
     query: ark_babyjubjub::Fq,
-    blinding_factor: BlindingFactor,
+    blinding_factor: BlindingFactor<Curve>,
     domain_separator: ark_babyjubjub::Fq,
     auth: OprfRequestAuth,
     client: &reqwest::Client,
@@ -623,7 +624,7 @@ where
     distributed_oprf_span.record("request_id", request_id.to_string());
     tracing::debug!("starting with request id: {request_id}");
 
-    let blinded_request = oprf_core::oprf::client::blind_query(query, blinding_factor);
+    let blinded_request = blind_query(query, blinding_factor);
     let oprf_req = OprfRequest {
         request_id,
         blinded_query: blinded_request.blinded_query(),
@@ -707,6 +708,10 @@ where
     clippy::missing_panics_doc,
     reason = "Can't really panic due to promises from called method"
 )]
+#[allow(
+    clippy::type_complexity,
+    reason = "the tuple mirrors the fields of FinalizeDistributedOprfArgs"
+)]
 pub async fn distributed_oprf_core<OprfRequestAuth>(
     services: &[Uri],
     threshold: usize,
@@ -716,8 +721,8 @@ pub async fn distributed_oprf_core<OprfRequestAuth>(
     (
         OprfPublicKey,
         ShareEpoch,
-        DLogCommitmentsShamir,
-        Vec<DLogProofShareShamir>,
+        DLogCommitmentsShamir<Curve>,
+        Vec<DLogProofShareShamir<Curve>>,
     ),
     Error,
 >
@@ -776,15 +781,15 @@ pub struct FinalizeDistributedOprfArgs {
     /// The OPRF input value to evaluate.
     pub query: ark_babyjubjub::Fq,
     /// The blinding factor used to blind the query.
-    pub blinding_factor: BlindingFactor,
+    pub blinding_factor: BlindingFactor<Curve>,
     /// Domain separator used in the final Poseidon hash to derive the output.
     pub domain_separator: ark_babyjubjub::Fq,
     /// The blinded query sent to the OPRF nodes.
-    pub blinded_request: BlindedOprfRequest,
+    pub blinded_request: BlindedOprfRequest<Curve>,
     /// The combined `DLog` commitments used to generate the challenge.
-    pub challenge: DLogCommitmentsShamir,
+    pub challenge: DLogCommitmentsShamir<Curve>,
     /// The proof shares collected from each node.
-    pub responses: Vec<DLogProofShareShamir>,
+    pub responses: Vec<DLogProofShareShamir<Curve>>,
     /// The public key of the OPRF, must be consistent across all nodes.
     pub oprf_public_key: OprfPublicKey,
     /// The `ShareEpoch` the nodes agreed on.
@@ -805,6 +810,7 @@ pub struct FinalizeDistributedOprfArgs {
 ///
 /// # Errors
 /// Returns [`Error::InvalidDLogProof`] if the combined `DLog` equality proof fails verification.
+#[allow(clippy::missing_panics_doc, reason = "BabyJubJub accepts every query")]
 pub fn finalize_distributed_oprf(
     FinalizeDistributedOprfArgs {
         request_id,
@@ -830,21 +836,15 @@ pub fn finalize_distributed_oprf(
         challenge.clone(),
     )?;
 
-    let digest = poseidon2::bn254::t4::permutation(&[
-        domain_separator,
-        query,
-        unblinded_response.x,
-        unblinded_response.y,
-    ]);
-
-    let output = digest[1];
+    let output = Curve::finalize(&domain_separator, &query, &unblinded_response)
+        .expect("BabyJubJub accepts every query");
 
     Ok(VerifiableOprfOutput {
         output,
-        blinded_request: blinded_request.blinded_query(),
-        blinded_response: blinded_response.response(),
+        blinded_request: blinded_request.blinded_query().into(),
+        blinded_response: blinded_response.response().into(),
         dlog_proof,
-        unblinded_response,
+        unblinded_response: unblinded_response.into(),
         oprf_public_key,
         epoch,
     })
@@ -864,26 +864,35 @@ pub fn finalize_distributed_oprf(
 pub fn verify_dlog_equality(
     request_id: Uuid,
     oprf_public_key: OprfPublicKey,
-    blinded_request: &BlindedOprfRequest,
-    proofs: &[DLogProofShareShamir],
-    challenge: DLogCommitmentsShamir,
-) -> Result<DLogEqualityProof, Error> {
+    blinded_request: &BlindedOprfRequest<Curve>,
+    proofs: &[DLogProofShareShamir<Curve>],
+    challenge: DLogCommitmentsShamir<Curve>,
+) -> Result<DLogEqualityProof<Curve>, Error> {
+    let public_key =
+        Point::try_from(oprf_public_key.inner()).map_err(|_| Error::InvalidDLogProof)?;
     let blinded_response = challenge.blinded_response();
     let dlog_proof = challenge.combine_proofs(
         request_id,
         proofs,
-        oprf_public_key.inner(),
+        public_key,
         blinded_request.blinded_query(),
     );
     dlog_proof
         .verify(
-            oprf_public_key.inner(),
+            public_key,
             blinded_request.blinded_query(),
             blinded_response,
-            ark_babyjubjub::EdwardsAffine::generator(),
         )
         .map_err(|_| Error::InvalidDLogProof)?;
     Ok(dlog_proof)
+}
+
+fn blind_query(
+    query: ark_babyjubjub::Fq,
+    blinding_factor: BlindingFactor<Curve>,
+) -> BlindedOprfRequest<Curve> {
+    oprf_core::oprf::client::blind_query(&query, blinding_factor)
+        .expect("BabyJubJub accepts every query")
 }
 
 /// Generates the [`DLogCommitmentsShamir`] for the OPRF nodes used for the second step of the distributed OPRF protocol, respecting the returned set of sessions.
@@ -891,7 +900,7 @@ pub fn verify_dlog_equality(
 /// # Arguments
 /// - `sessions`: The active OPRF sessions returned by [`init_sessions`]
 #[instrument(level = "debug", skip(sessions))]
-pub fn generate_challenge_request(sessions: &OprfSessions) -> DLogCommitmentsShamir {
+pub fn generate_challenge_request(sessions: &OprfSessions) -> DLogCommitmentsShamir<Curve> {
     let contributing_parties = sessions
         .party_ids
         .iter()
@@ -1005,7 +1014,7 @@ pub async fn fetch_oprf_public_key(
 
 #[cfg(test)]
 mod tests {
-    use ark_ec::{AdditiveGroup, CurveGroup as _};
+    use ark_ec::AdditiveGroup;
     use oprf_core::{
         ddlog_equality::shamir::{DLogSessionShamir, DLogShareShamir},
         shamir,
@@ -1234,17 +1243,16 @@ mod tests {
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
         let parties = [1_u16, 2];
         let poly: [ark_babyjubjub::Fr; 2] = rng.r#gen();
-        let oprf_public_key = OprfPublicKey::new(
-            (ark_babyjubjub::EdwardsAffine::generator() * poly[0]).into_affine(),
-        );
+        let public_key = Curve::generator() * poly[0];
+        let oprf_public_key = OprfPublicKey::new(public_key.into());
         let query = ark_babyjubjub::Fq::from(42);
         let domain_separator = ark_babyjubjub::Fq::from(7);
         let blinding_factor = BlindingFactor::rand(&mut rng);
-        let blinded_request = oprf_core::oprf::client::blind_query(query, blinding_factor);
+        let blinded_request = blind_query(query, blinding_factor);
         let request_id = Uuid::from_u128(1);
 
-        let shares =
-            parties.map(|id| DLogShareShamir::from(shamir::evaluate_poly(&poly, id.into())));
+        let shares = parties
+            .map(|id| DLogShareShamir::<Curve>::new(shamir::evaluate_poly(&poly, id.into())));
         let (sessions, commitments): (Vec<_>, Vec<_>) = shares
             .iter()
             .map(|share| {
@@ -1264,21 +1272,20 @@ mod tests {
                 session.challenge(
                     request_id,
                     share,
-                    oprf_public_key.inner(),
+                    public_key,
                     challenge.clone(),
-                    shamir::single_lagrange_from_coeff::<oprf_core::babyjubjub::BabyJubJub>(
-                        id, &parties,
-                    ),
+                    shamir::single_lagrange_from_coeff::<Curve>(id, &parties),
                 )
             })
             .collect();
 
         let expected_output = oprf_core::oprf::client::finalize_query(
-            query,
+            &query,
             &BlindedOprfResponse::new(challenge.blinded_response()),
             &blinding_factor.prepare(),
-            domain_separator,
-        );
+            &domain_separator,
+        )
+        .expect("can finalize query");
         let output = finalize_distributed_oprf(FinalizeDistributedOprfArgs {
             request_id,
             query,
