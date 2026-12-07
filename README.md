@@ -11,7 +11,7 @@ This is a monorepo containing:
 * `docs`: A typst document serving as a writeup of the overall scheme.
 * `oprf`: A meta-crate (`taceo-oprf`) that re-exports all other crates for convenience.
 * `oprf-client`: A crate implementing a client lib for the OPRF service.
-* `oprf-core`: A crate implementing a verifiable OPRF based on the TwoHashDH OPRF construction + a threshold variant of it. The protocol is generic over a `Ciphersuite` (prime-order group and hash functions); BabyJubJub is the suite used by all other crates.
+* `oprf-core`: A crate implementing a verifiable OPRF based on the TwoHashDH OPRF construction + a threshold variant of it. The protocol is generic over a `Ciphersuite` (prime-order group and hash functions); BabyJubJub is the suite used by all other crates. The off-by-default `rfc9497` feature adds the RFC 9497 suites `ristretto255-SHA512` and `P384-SHA384`.
 * `oprf-dev-client`: A crate implementing common dev client functionality.
 * `oprf-key-gen`: A crate implementing a OPRF key generation instance.
 * `oprf-service`: A crate implementing a service lib for the OPRF service.
