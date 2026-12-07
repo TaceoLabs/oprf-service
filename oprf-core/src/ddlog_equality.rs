@@ -5,8 +5,7 @@
 //! are then aggregated to produce a non-interactive zero-knowledge proof demonstrating that two points share
 //! the same discrete logarithm.
 //!
-//! The primitives defined here are agnostic to the underlying threshold sharing scheme. The Shamir variant is
-//! implemented in the submodule `shamir`.
+//! The types defined here are wrapped by the Shamir variant in the submodule `shamir`.
 //!
 //! This module provides:
 //! - Per-party commitment structures for partial commitment (nonce splits and result share).
@@ -25,6 +24,8 @@ use uuid::Uuid;
 use zeroize::ZeroizeOnDrop;
 
 pub mod shamir;
+
+// TODO: merge the types of this module into the wrappers in `shamir`, their only users.
 
 /// Per-party commitments to the distributed `DLogEquality` proof protocol.
 ///
