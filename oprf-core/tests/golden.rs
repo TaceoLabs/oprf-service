@@ -12,10 +12,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use taceo_oprf_core::{
     babyjubjub::BabyJubJub,
-    ddlog_equality::shamir::{
-        DLogCommitmentsShamir, DLogProofShareShamir, DLogSessionShamir, DLogShareShamir,
-        PartialDLogCommitmentsShamir,
-    },
+    ciphersuite::Ciphersuite as _,
+    ddlog_equality::shamir::{self as ddlog, DLogSessionShamir},
     keygen::{self, KeyGenPoly},
     oprf::{self, BlindedOprfResponse, BlindingFactor},
     shamir,
@@ -27,6 +25,11 @@ const NUM_PARTIES: u16 = 5;
 const DEGREE: usize = 2;
 const USED_PARTIES: [u16; DEGREE + 1] = [1, 3, 5];
 const SESSION_ID: Uuid = Uuid::from_u128(0x0123_4567_89ab_cdef_0123_4567_89ab_cdef);
+
+type DLogShareShamir = ddlog::DLogShareShamir<BabyJubJub>;
+type PartialDLogCommitmentsShamir = ddlog::PartialDLogCommitmentsShamir<BabyJubJub>;
+type DLogCommitmentsShamir = ddlog::DLogCommitmentsShamir<BabyJubJub>;
+type DLogProofShareShamir = ddlog::DLogProofShareShamir<BabyJubJub>;
 
 #[test]
 fn threshold_run_matches_golden() {
@@ -66,15 +69,17 @@ fn identity_point_is_decoded() {
     let from_json: DLogCommitmentsShamir =
         serde_json::from_value(identity["commitments"]["json"].clone())
             .expect("can decode identity from JSON");
-    assert!(
-        from_json.blinded_response().is_zero(),
+    assert_eq!(
+        from_json.blinded_response(),
+        BabyJubJub::identity(),
         "JSON identity must decode to the identity"
     );
     let from_cbor: DLogCommitmentsShamir =
         ciborium::from_reader(from_hex(&identity["commitments"]["cbor"]).as_slice())
             .expect("can decode identity from CBOR");
-    assert!(
-        from_cbor.blinded_response().is_zero(),
+    assert_eq!(
+        from_cbor.blinded_response(),
+        BabyJubJub::identity(),
         "CBOR identity must decode to the identity"
     );
 }
@@ -182,14 +187,16 @@ fn threshold_run() -> Value {
     let mut rng = ChaCha20Rng::seed_from_u64(SEED);
     let poly = (0..=DEGREE).map(|_| Fr::rand(&mut rng)).collect::<Vec<_>>();
     let shares = (1..=NUM_PARTIES)
-        .map(|id| DLogShareShamir::from(shamir::evaluate_poly(&poly, Fr::from(id))))
+        .map(|id| DLogShareShamir::new(shamir::evaluate_poly(&poly, Fr::from(id))))
         .collect::<Vec<_>>();
-    let public_key = (EdwardsAffine::generator() * poly[0]).into_affine();
+    let public_key = BabyJubJub::generator() * poly[0];
 
     let query = Fq::from(42);
     let domain_separator = Fq::from_be_bytes_mod_order(b"OPRF");
     let blinding_factor = BlindingFactor::rand(&mut rng);
-    let blinded_query = oprf::client::blind_query(query, blinding_factor).blinded_query();
+    let blinded_query = oprf::client::blind_query(&query, blinding_factor)
+        .expect("can blind query")
+        .blinded_query();
 
     let (sessions, partial_commitments): (Vec<_>, Vec<_>) = shares
         .iter()
@@ -222,20 +229,16 @@ fn threshold_run() -> Value {
             .clone()
             .combine_proofs(SESSION_ID, &proof_shares, public_key, blinded_query);
     proof
-        .verify(
-            public_key,
-            blinded_query,
-            blinded_response,
-            EdwardsAffine::generator(),
-        )
+        .verify(public_key, blinded_query, blinded_response)
         .expect("aggregated proof verifies");
 
     let output = oprf::client::finalize_query(
-        query,
-        &BlindedOprfResponse::new(blinded_response),
+        &query,
+        &BlindedOprfResponse::<BabyJubJub>::new(blinded_response),
         &blinding_factor.prepare(),
-        domain_separator,
-    );
+        &domain_separator,
+    )
+    .expect("can finalize query");
 
     json!({
         "public_key": point_json(public_key),
@@ -303,7 +306,8 @@ fn from_cbor_value<T: DeserializeOwned>(
     ciborium::from_reader::<T, _>(bytes.as_slice())
 }
 
-fn point_json(point: EdwardsAffine) -> Value {
+fn point_json(point: impl Into<EdwardsAffine>) -> Value {
+    let point = point.into();
     json!([point.x.to_string(), point.y.to_string()])
 }
 
