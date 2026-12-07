@@ -7,11 +7,12 @@ use axum::extract::ws::close_code;
 use http::StatusCode;
 use ruint::aliases::U160;
 use serde::{Deserialize, Serialize};
+use taceo_oprf::core::ciphersuite::Ciphersuite as _;
 use taceo_oprf::core::ddlog_equality::shamir::DLogProofShareShamir;
 use taceo_oprf::core::oprf::BlindingFactor;
 use taceo_oprf::service::secret_manager::SecretManager as _;
 use taceo_oprf::types::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     api::{OprfResponse, oprf_error_codes},
 };
 use taceo_oprf_test::node_setup::ConfigurableTestRequestAuth;
@@ -355,7 +356,7 @@ async fn drop_session_id_inner(node: &TestNode, format: WireFormat) -> eyre::Res
     .await;
 
     // Can deserialize
-    let _response = node_setup::ws_recv::<DLogProofShareShamir>(&mut ws, format).await;
+    let _response = node_setup::ws_recv::<DLogProofShareShamir<Curve>>(&mut ws, format).await;
 
     // can finish the second request now
     let mut ws = node.send_request(request1, format).await;
@@ -369,7 +370,7 @@ async fn drop_session_id_inner(node: &TestNode, format: WireFormat) -> eyre::Res
     .await;
 
     // Can deserialize
-    let _response = node_setup::ws_recv::<DLogProofShareShamir>(&mut ws, format).await;
+    let _response = node_setup::ws_recv::<DLogProofShareShamir<Curve>>(&mut ws, format).await;
 
     Ok(())
 }
@@ -490,7 +491,7 @@ async fn init_session_reuse_inner(node: &TestNode, format: WireFormat) -> eyre::
 /// Tests that an init request with the identity element as blinded query is rejected.
 async fn init_bad_blinded_query_inner(node: &TestNode, format: WireFormat) -> eyre::Result<()> {
     let mut request = node_setup::request(&mut rand::thread_rng());
-    request.blinded_query = ark_babyjubjub::EdwardsAffine::zero();
+    request.blinded_query = Curve::identity();
 
     let should_close_frame = CloseFrame {
         code: oprf_error_codes::BLINDED_QUERY_IS_IDENTITY.into(),
