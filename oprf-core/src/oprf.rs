@@ -8,49 +8,37 @@
 //!
 //! See the `client` module for client-side helpers, and the `server` module (when enabled) for non-threshold server operations.
 
-use ark_ec::{CurveGroup, PrimeGroup};
-use ark_ff::{Field, UniformRand, Zero};
 use rand::{CryptoRng, Rng};
 
-pub(crate) type Affine = <Curve as CurveGroup>::Affine;
-pub(crate) type BaseField = <Curve as CurveGroup>::BaseField;
-pub(crate) type Curve = ark_babyjubjub::EdwardsProjective;
-pub(crate) type Projective = ark_babyjubjub::EdwardsProjective;
-pub(crate) type ScalarField = <Curve as PrimeGroup>::ScalarField;
+use crate::ciphersuite::Ciphersuite;
 
 pub mod client;
 #[cfg(feature = "server")]
 pub mod server;
 
-/// A blinded OPRF client request, containing the curve point encoding the blinded query.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlindedOprfRequest(Affine);
+/// A blinded OPRF client request, containing the group element encoding the blinded query.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlindedOprfRequest<C: Ciphersuite>(C::Element);
 
-impl BlindedOprfRequest {
-    /// Construct a new [`BlindedOprfRequest`] from an affine point.
+impl<C: Ciphersuite> BlindedOprfRequest<C> {
+    /// Construct a new [`BlindedOprfRequest`] from a group element.
     #[must_use]
-    pub const fn new(value: Affine) -> Self {
+    pub const fn new(value: C::Element) -> Self {
         Self(value)
     }
 
-    /// Returns the public x/y coordinates of the blinded query.
+    /// Returns the blinded query.
     #[must_use]
-    pub const fn blinded_query_as_public_output(&self) -> [BaseField; 2] {
-        [self.0.x, self.0.y]
-    }
-
-    /// Returns the blinded query as an affine curve point.
-    #[must_use]
-    pub const fn blinded_query(&self) -> Affine {
+    pub const fn blinded_query(&self) -> C::Element {
         self.0
     }
 }
 
-/// The OPRF query blinding factor, as well as the original query value.
+/// The OPRF query blinding factor.
 ///
 /// The blinding factor shall not be zero, otherwise [`BlindingFactor::prepare`] will panic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BlindingFactor(ScalarField);
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlindingFactor<C: Ciphersuite>(C::Scalar);
 
 /// Error indicating an invalid blinding factor (it may not be zero).
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -65,11 +53,10 @@ impl std::fmt::Display for InvalidBlindingFactor {
 
 impl std::error::Error for InvalidBlindingFactor {}
 
-impl BlindingFactor {
+impl<C: Ciphersuite> BlindingFactor<C> {
     /// Generate a new random blinding factor using the provided RNG.
     pub fn rand<R: Rng + CryptoRng>(rng: &mut R) -> Self {
-        let beta = ScalarField::rand(rng);
-        Self(beta)
+        Self(C::random_scalar(rng))
     }
 
     /// Construct a new [`BlindingFactor`] from a scalar value.
@@ -79,8 +66,8 @@ impl BlindingFactor {
     ///
     /// # Errors
     /// Returns [`InvalidBlindingFactor`] if the provided value is zero.
-    pub fn from_scalar(value: ScalarField) -> Result<Self, InvalidBlindingFactor> {
-        if value.is_zero() {
+    pub fn from_scalar(value: C::Scalar) -> Result<Self, InvalidBlindingFactor> {
+        if value == C::scalar_from_u64(0) {
             return Err(InvalidBlindingFactor);
         }
         Ok(Self(value))
@@ -91,53 +78,51 @@ impl BlindingFactor {
     /// # Panics
     /// This method panics if the blinding factor is 0.
     #[must_use]
-    pub fn prepare(self) -> PreparedBlindingFactor {
+    pub fn prepare(self) -> PreparedBlindingFactor<C> {
         PreparedBlindingFactor(
-            self.0
-                .inverse()
-                .expect("Blinding factor should not be zero"),
+            C::invert_scalar(self.0).expect("Blinding factor should not be zero"),
         )
     }
 
     /// Returns the (non-inverted) blinding factor.
     #[must_use]
-    pub const fn beta(&self) -> ScalarField {
+    pub const fn beta(&self) -> C::Scalar {
         self.0
     }
 }
 
 /// Prepared blinding factor, storing the inverse for unblinding.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PreparedBlindingFactor(ScalarField);
+#[derive(Debug, Clone, PartialEq)]
+pub struct PreparedBlindingFactor<C: Ciphersuite>(C::Scalar);
 
-impl PreparedBlindingFactor {
+impl<C: Ciphersuite> PreparedBlindingFactor<C> {
     /// Returns the (inverted) blinding factor.
     #[must_use]
-    pub const fn beta_inv(&self) -> ScalarField {
+    pub const fn beta_inv(&self) -> C::Scalar {
         self.0
     }
 }
 
-/// The blinded OPRF response from the server, as an affine curve point.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BlindedOprfResponse(Affine);
+/// The blinded OPRF response from the server.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlindedOprfResponse<C: Ciphersuite>(C::Element);
 
-impl BlindedOprfResponse {
-    /// Construct a new blinded response from an affine point.
+impl<C: Ciphersuite> BlindedOprfResponse<C> {
+    /// Construct a new blinded response from a group element.
     #[must_use]
-    pub const fn new(p: Affine) -> Self {
+    pub const fn new(p: C::Element) -> Self {
         Self(p)
     }
 
     /// Unblind the server response using the prepared blinding factor.
     #[must_use]
-    pub fn unblind_response(&self, blinding_factor: &PreparedBlindingFactor) -> Affine {
-        (self.0 * blinding_factor.beta_inv()).into_affine()
+    pub fn unblind_response(&self, blinding_factor: &PreparedBlindingFactor<C>) -> C::Element {
+        self.0 * blinding_factor.beta_inv()
     }
 
-    /// Return the affine curve point of the response.
+    /// Returns the group element of the response.
     #[must_use]
-    pub const fn response(&self) -> Affine {
+    pub const fn response(&self) -> C::Element {
         self.0
     }
 }
@@ -145,11 +130,11 @@ impl BlindedOprfResponse {
 #[cfg(test)]
 #[cfg(feature = "server")]
 mod tests {
-
+    use ark_babyjubjub::Fq;
     use ark_ff::PrimeField as _;
 
     use crate::{
-        babyjubjub::mappings,
+        babyjubjub::BabyJubJub,
         oprf::{
             self,
             server::{OprfKey, OprfServer},
@@ -161,103 +146,96 @@ mod tests {
     #[test]
     fn test_oprf_determinism() {
         let mut rng = rand::thread_rng();
-        let key = OprfKey::random(&mut rng);
+        let key = OprfKey::<BabyJubJub>::random(&mut rng);
         let service = OprfServer::new(key);
-        let domain_separator = ark_babyjubjub::Fq::from_be_bytes_mod_order(b"OPRF");
+        let domain_separator = Fq::from_be_bytes_mod_order(b"OPRF");
         let blinding_factor = BlindingFactor::rand(&mut rng);
         let blinding_factor2 = BlindingFactor::rand(&mut rng);
 
-        let query = BaseField::from(42);
-        let blinded_request = oprf::client::blind_query(query, blinding_factor);
-        let blinded_request2 = oprf::client::blind_query(query, blinding_factor2);
+        let query = Fq::from(42);
+        let blinded_request =
+            oprf::client::blind_query(&query, blinding_factor).expect("Can blind query");
+        let blinded_request2 =
+            oprf::client::blind_query(&query, blinding_factor2).expect("Can blind query");
         assert_ne!(blinded_request, blinded_request2);
         let response = service.answer_query(&blinded_request);
 
-        let response = oprf::client::finalize_query(
-            query,
+        let output = oprf::client::finalize_query(
+            &query,
             &response,
             &blinding_factor.prepare(),
-            domain_separator,
-        );
+            &domain_separator,
+        )
+        .expect("Can finalize query");
+        assert_eq!(output, expected_output(&service, query, domain_separator));
 
-        let expected_response = &service.key * mappings::encode_to_curve(query);
-        let out = poseidon2::bn254::t4::permutation(&[
-            domain_separator,
-            query,
-            expected_response.x,
-            expected_response.y,
-        ]);
-        let expected_output = out[1];
-
-        assert_eq!(response, expected_output);
         let response2 = service.answer_query(&blinded_request2);
-
-        let unblinded_response2 = oprf::client::finalize_query(
-            query,
+        let output2 = oprf::client::finalize_query(
+            &query,
             &response2,
             &blinding_factor2.prepare(),
-            domain_separator,
-        );
-        assert_eq!(response, unblinded_response2);
+            &domain_separator,
+        )
+        .expect("Can finalize query");
+        assert_eq!(output, output2);
     }
 
     #[test]
     fn test_oprf_with_proof() {
         let mut rng = rand::thread_rng();
-        let key = OprfKey::random(&mut rng);
+        let key = OprfKey::<BabyJubJub>::random(&mut rng);
         let service = OprfServer::new(key);
         let public_key = service.public_key();
-        let domain_separator = ark_babyjubjub::Fq::from_be_bytes_mod_order(b"OPRF");
+        let domain_separator = Fq::from_be_bytes_mod_order(b"OPRF");
         let blinding_factor = BlindingFactor::rand(&mut rng);
         let blinding_factor2 = BlindingFactor::rand(&mut rng);
 
-        let query = BaseField::from(42);
-        let blinded_request = oprf::client::blind_query(query, blinding_factor);
-        let blinded_request2 = oprf::client::blind_query(query, blinding_factor2);
+        let query = Fq::from(42);
+        let blinded_request =
+            oprf::client::blind_query(&query, blinding_factor).expect("Can blind query");
+        let blinded_request2 =
+            oprf::client::blind_query(&query, blinding_factor2).expect("Can blind query");
         assert_ne!(blinded_request, blinded_request2);
         let (response, proof) = service.answer_query_with_proof(&blinded_request);
 
-        let unblinded_response = oprf::client::finalize_query_and_verify_proof(
+        let output = oprf::client::finalize_query_and_verify_proof(
             public_key,
-            query,
+            &query,
             &response,
             &proof,
             &blinding_factor.prepare(),
-            domain_separator,
+            &domain_separator,
         )
         .expect("Can finalize query and verify proof");
-
-        let expected_response = &service.key * mappings::encode_to_curve(query);
-        let out = poseidon2::bn254::t4::permutation(&[
-            domain_separator,
-            query,
-            expected_response.x,
-            expected_response.y,
-        ]);
-        let expected_output = out[1];
-
-        assert_eq!(unblinded_response, expected_output);
+        assert_eq!(output, expected_output(&service, query, domain_separator));
 
         let (response2, proof2) = service.answer_query_with_proof(&blinded_request2);
-        let unblinded_response2 = oprf::client::finalize_query_and_verify_proof(
+        let output2 = oprf::client::finalize_query_and_verify_proof(
             public_key,
-            query,
+            &query,
             &response2,
             &proof2,
             &blinding_factor2.prepare(),
-            domain_separator,
+            &domain_separator,
         )
         .expect("Can finalize query and verify proof");
-        assert_eq!(unblinded_response, unblinded_response2);
+        assert_eq!(output, output2);
 
-        let _err = oprf::client::finalize_query_and_verify_proof(
+        let err = oprf::client::finalize_query_and_verify_proof(
             public_key,
-            query,
+            &query,
             &response,
             &proof2,
             &blinding_factor.prepare(),
-            domain_separator,
+            &domain_separator,
         )
         .expect_err("Should now fail");
+        assert_eq!(err, oprf::client::Error::InvalidProof);
+    }
+
+    fn expected_output(service: &OprfServer<BabyJubJub>, query: Fq, domain_separator: Fq) -> Fq {
+        let encoded = BabyJubJub::hash_to_group(&query).expect("Can hash to group");
+        let [x, y] = (&service.key * encoded).xy();
+        poseidon2::bn254::t4::permutation(&[domain_separator, query, x, y])[1]
     }
 }
