@@ -235,10 +235,9 @@ async fn test_secret_gen() -> eyre::Result<()> {
         .await?
         .expect("Should be Some");
 
-    let lagrange =
-        oprf_core::shamir::lagrange_from_coeff::<oprf_core::babyjubjub::BabyJubJub>(&[1, 2, 3]);
+    let lagrange = oprf_core::shamir::lagrange_from_coeff::<Curve>(&[1, 2, 3]);
     let secret_key = oprf_core::shamir::reconstruct::<ark_babyjubjub::Fr>(
-        &[share0.into(), share1.into(), share2.into()],
+        &[share0, share1, share2].map(DLogShareShamir::into_scalar),
         &lagrange,
     );
 

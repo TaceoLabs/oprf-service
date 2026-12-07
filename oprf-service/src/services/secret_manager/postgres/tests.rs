@@ -17,7 +17,7 @@ use oprf_store::{
     KmsError, LocalKeyWrapper, StorageCrypto, aad::AadContext, data_keys::DataKeyError,
 };
 use oprf_types::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     crypto::{OprfKeyMaterial, OprfPublicKey, PartyId},
     service::NodeInformation,
 };
@@ -126,7 +126,7 @@ async fn postgres_secret_manager()
 
 async fn insert_row(
     oprf_key_id: OprfKeyId,
-    share: DLogShareShamir,
+    share: DLogShareShamir<Curve>,
     epoch: ShareEpoch,
     public_key: OprfPublicKey,
     connection: &mut PgConnection,
@@ -198,7 +198,7 @@ async fn envelope_writer(connection: &mut PgConnection) -> eyre::Result<StorageC
 struct ShareValues {
     oprf_key_id: OprfKeyId,
     epoch: ShareEpoch,
-    share: DLogShareShamir,
+    share: DLogShareShamir<Curve>,
     public_key: OprfPublicKey,
 }
 
@@ -207,7 +207,7 @@ impl ShareValues {
         Self {
             oprf_key_id: OprfKeyId::new(U160::from(id)),
             epoch: ShareEpoch::new(7),
-            share: DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>()),
+            share: DLogShareShamir::<Curve>::new(rand::random::<ark_babyjubjub::Fr>()),
             public_key: OprfPublicKey::new(rand::random()),
         }
     }
@@ -231,8 +231,8 @@ impl ShareValues {
 
     fn assert_matches(&self, material: &OprfKeyMaterial) {
         assert_eq!(
-            ark_babyjubjub::Fr::from(material.share()),
-            ark_babyjubjub::Fr::from(self.share.clone()),
+            material.share().into_scalar(),
+            self.share.clone().into_scalar(),
             "share must match"
         );
         assert!(material.is_epoch(self.epoch), "epoch must match");
@@ -350,17 +350,14 @@ async fn test_get_oprf_key_material() -> eyre::Result<()> {
     let public_key1 = OprfPublicKey::new(rand::random());
     let epoch0 = ShareEpoch::new(42);
     let epoch1 = ShareEpoch::new(32819);
-    let share0 = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
-    let share1 = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let share0 = DLogShareShamir::<Curve>::new(rand::random::<ark_babyjubjub::Fr>());
+    let share1 = DLogShareShamir::<Curve>::new(rand::random::<ark_babyjubjub::Fr>());
 
     insert_row(oprf_key_id0, share0.clone(), epoch0, public_key0, &mut conn).await?;
     insert_row(oprf_key_id1, share1.clone(), epoch1, public_key1, &mut conn).await?;
 
     let key_material0 = secret_manager.get_oprf_key_material(oprf_key_id0).await?;
-    assert_eq!(
-        ark_babyjubjub::Fr::from(key_material0.share()),
-        ark_babyjubjub::Fr::from(share0)
-    );
+    assert_eq!(key_material0.share().into_scalar(), share0.into_scalar());
     assert!(key_material0.is_epoch(epoch0));
     assert_eq!(key_material0.public_key(), public_key0);
 
@@ -373,10 +370,7 @@ async fn test_get_oprf_key_material() -> eyre::Result<()> {
     ));
 
     let key_material1 = secret_manager.get_oprf_key_material(oprf_key_id1).await?;
-    assert_eq!(
-        ark_babyjubjub::Fr::from(key_material1.share()),
-        ark_babyjubjub::Fr::from(share1)
-    );
+    assert_eq!(key_material1.share().into_scalar(), share1.into_scalar());
     assert!(key_material1.is_epoch(epoch1));
     assert_eq!(key_material1.public_key(), public_key1);
 
@@ -389,7 +383,7 @@ async fn test_get_deleted_secret() -> eyre::Result<()> {
     let oprf_key_id = OprfKeyId::new(U160::from(42));
     let public_key = OprfPublicKey::new(rand::random());
     let epoch = ShareEpoch::new(42);
-    let share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let share = DLogShareShamir::<Curve>::new(rand::random::<ark_babyjubjub::Fr>());
 
     let mut conn =
         nodes_common::test_utils::open_pg_connection(&pg.connection_string, &schema).await?;

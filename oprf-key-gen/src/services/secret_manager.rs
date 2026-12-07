@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use oprf_core::ddlog_equality::shamir::DLogShareShamir;
-use oprf_types::{OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
+use oprf_types::{Curve, OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
 
 pub use crate::services::secret_gen::KeyGenIntermediateValues;
 
@@ -86,7 +86,7 @@ pub trait SecretManager {
         &self,
         oprf_key_id: OprfKeyId,
         generated_epoch: ShareEpoch,
-    ) -> Result<Option<DLogShareShamir>>;
+    ) -> Result<Option<DLogShareShamir<Curve>>>;
 
     /// Removes finalized share material and any in-progress state for the specified [`OprfKeyId`].
     async fn delete_oprf_key_material(&self, oprf_key_id: OprfKeyId) -> Result<()>;
@@ -135,7 +135,7 @@ pub trait SecretManager {
         &self,
         oprf_key_id: OprfKeyId,
         pending_epoch: ShareEpoch,
-        share: DLogShareShamir,
+        share: DLogShareShamir<Curve>,
     ) -> Result<()>;
 
     /// Confirms a pending share and finalizes key-generation for the given epoch.
