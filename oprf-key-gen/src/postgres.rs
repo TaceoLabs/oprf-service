@@ -29,7 +29,7 @@ use oprf_store::{
     data_keys::{self, DataKeyError},
     format::StorageFormat,
 };
-use oprf_types::{OprfKeyId, ShareEpoch, crypto::OprfPublicKey, service::NodeInformation};
+use oprf_types::{Curve, OprfKeyId, ShareEpoch, crypto::OprfPublicKey, service::NodeInformation};
 use sqlx::{Acquire, PgExecutor, PgPool, Row as _};
 use tracing::instrument;
 use uuid::Uuid;
@@ -414,7 +414,7 @@ impl SecretManager for PostgresDb {
         &self,
         oprf_key_id: OprfKeyId,
         epoch: ShareEpoch,
-    ) -> secret_manager::Result<Option<DLogShareShamir>> {
+    ) -> secret_manager::Result<Option<DLogShareShamir<Curve>>> {
         tracing::trace!("loading share...");
         let crypto = self.crypto.as_ref();
         let get_share = || Self::get_share_by_epoch_inner(crypto, oprf_key_id, epoch, &self.pool);
@@ -555,7 +555,7 @@ impl SecretManager for PostgresDb {
         &self,
         oprf_key_id: OprfKeyId,
         pending_epoch: ShareEpoch,
-        share: DLogShareShamir,
+        share: DLogShareShamir<Curve>,
     ) -> secret_manager::Result<()> {
         tracing::trace!("store pending dlog-share..");
         let crypto = self.crypto.as_ref();
@@ -694,7 +694,7 @@ impl PostgresDb {
         oprf_key_id: OprfKeyId,
         epoch: ShareEpoch,
         conn: impl PgExecutor<'_>,
-    ) -> Result<Option<DLogShareShamir>> {
+    ) -> Result<Option<DLogShareShamir<Curve>>> {
         let Some(row) = oprf_store::shares::fetch(conn, oprf_key_id).await? else {
             return Ok(None);
         };
@@ -729,7 +729,7 @@ impl PostgresDb {
         oprf_key_id: OprfKeyId,
         pending_epoch: ShareEpoch,
         conn: impl PgExecutor<'_>,
-    ) -> Result<Option<DLogShareShamir>> {
+    ) -> Result<Option<DLogShareShamir<Curve>>> {
         let row: Option<(Option<Vec<u8>>, String, Option<Uuid>)> = sqlx::query_as(
             "
                 SELECT pending_share, storage_format, data_key_id
@@ -762,7 +762,7 @@ impl PostgresDb {
         oprf_key_id: OprfKeyId,
         pending_epoch: ShareEpoch,
         public_key: &OprfPublicKey,
-        share: &DLogShareShamir,
+        share: &DLogShareShamir<Curve>,
         conn: impl PgExecutor<'_>,
     ) -> Result<u64> {
         let row = RowId {

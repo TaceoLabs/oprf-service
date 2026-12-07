@@ -1,22 +1,22 @@
 use ark_babyjubjub::Fr;
 use oprf_core::ddlog_equality::shamir::DLogShareShamir;
-use oprf_types::crypto::OprfPublicKey;
+use oprf_types::{Curve, crypto::OprfPublicKey};
 
 use crate::{StoreError, codec};
 
 #[test]
 fn codec_round_trip() {
-    let share = DLogShareShamir::from(rand::random::<Fr>());
+    let share = DLogShareShamir::<Curve>::new(rand::random::<Fr>());
     let public_key = OprfPublicKey::new(rand::random());
 
-    let share_back: DLogShareShamir =
+    let share_back: DLogShareShamir<Curve> =
         codec::from_bytes(&codec::to_bytes(&share)).expect("share decodes");
     let public_key_back: OprfPublicKey =
         codec::from_bytes(&codec::to_bytes(&public_key)).expect("public key decodes");
 
     assert_eq!(
-        Fr::from(share),
-        Fr::from(share_back),
+        share.into_scalar(),
+        share_back.into_scalar(),
         "share must survive round trip"
     );
     assert_eq!(
@@ -45,7 +45,7 @@ fn codec_corrupt_bytes_are_an_error() {
 
 #[test]
 fn codec_trailing_bytes_are_an_error() {
-    let share = DLogShareShamir::from(rand::random::<Fr>());
+    let share = DLogShareShamir::<Curve>::new(rand::random::<Fr>());
     let public_key = OprfPublicKey::new(rand::random());
 
     let mut share_bytes = codec::to_bytes(&share).to_vec();
@@ -54,7 +54,7 @@ fn codec_trailing_bytes_are_an_error() {
     public_key_bytes.push(0);
     assert!(
         matches!(
-            codec::from_bytes::<DLogShareShamir>(&share_bytes),
+            codec::from_bytes::<DLogShareShamir<Curve>>(&share_bytes),
             Err(StoreError::Corrupt(_))
         ),
         "share with a trailing byte must be corrupt"
@@ -70,12 +70,12 @@ fn codec_trailing_bytes_are_an_error() {
 
 #[test]
 fn codec_from_vec() {
-    let share = DLogShareShamir::from(rand::random::<Fr>());
-    let share_back: DLogShareShamir =
+    let share = DLogShareShamir::<Curve>::new(rand::random::<Fr>());
+    let share_back: DLogShareShamir<Curve> =
         codec::from_vec(codec::to_bytes(&share).to_vec()).expect("share decodes");
     assert_eq!(
-        Fr::from(share_back),
-        Fr::from(share),
+        share_back.into_scalar(),
+        share.into_scalar(),
         "share must survive round trip"
     );
 }
@@ -143,7 +143,7 @@ mod postgres {
         use ark_babyjubjub::Fr;
         use oprf_core::ddlog_equality::shamir::DLogShareShamir;
         use oprf_types::{
-            OprfKeyId, ShareEpoch,
+            Curve, OprfKeyId, ShareEpoch,
             crypto::{OprfPublicKey, PartyId},
         };
         use ruint::aliases::U160;
@@ -167,10 +167,10 @@ mod postgres {
             Ok((pg, connection))
         }
 
-        fn random_key() -> (OprfKeyId, DLogShareShamir, OprfPublicKey) {
+        fn random_key() -> (OprfKeyId, DLogShareShamir<Curve>, OprfPublicKey) {
             (
                 OprfKeyId::new(U160::from(rand::random::<u128>())),
-                DLogShareShamir::from(rand::random::<Fr>()),
+                DLogShareShamir::<Curve>::new(rand::random::<Fr>()),
                 OprfPublicKey::new(rand::random()),
             )
         }
@@ -281,7 +281,7 @@ mod postgres {
             crypto: &StorageCrypto,
             id: OprfKeyId,
             epoch: ShareEpoch,
-            share: &DLogShareShamir,
+            share: &DLogShareShamir<Curve>,
             public_key: &OprfPublicKey,
         ) -> eyre::Result<()> {
             let stored = row.open(crypto)?;
@@ -289,8 +289,8 @@ mod postgres {
             assert_eq!(stored.epoch, epoch, "epoch must match");
             assert_eq!(stored.public_key, *public_key, "public key must match");
             assert_eq!(
-                Fr::from(stored.share),
-                Fr::from(share.clone()),
+                stored.share.into_scalar(),
+                share.clone().into_scalar(),
                 "share must match"
             );
             Ok(())

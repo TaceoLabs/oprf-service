@@ -1,7 +1,7 @@
 //! Reading rows of the `shares` table.
 
 use oprf_core::ddlog_equality::shamir::DLogShareShamir;
-use oprf_types::{OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
+use oprf_types::{Curve, OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
 use sqlx::PgExecutor;
 use uuid::Uuid;
 use zeroize::ZeroizeOnDrop;
@@ -52,7 +52,7 @@ pub struct StoredShare {
     /// The public key of the OPRF key.
     pub public_key: OprfPublicKey,
     /// The secret share.
-    pub share: DLogShareShamir,
+    pub share: DLogShareShamir<Curve>,
 }
 
 impl std::fmt::Debug for StoredShare {

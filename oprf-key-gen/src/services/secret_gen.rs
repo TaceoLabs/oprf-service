@@ -31,7 +31,7 @@ use oprf_core::{
     keygen::{self, KeyGenPoly},
 };
 use oprf_types::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     chain::OprfKeyGen::Round1Contribution,
     crypto::{
         EphemeralEncryptionPublicKey, OprfPublicKey, SecretGenCiphertext, SecretGenCiphertexts,
@@ -174,8 +174,12 @@ impl KeyGenIntermediateValues {
     ///
     /// * `old_share` - The share of the previous epoch.
     /// * `rng` - A mutable reference to a cryptographically secure random number generator.
-    fn reshare<R: Rng + CryptoRng>(old_share: DLogShareShamir, degree: usize, rng: &mut R) -> Self {
-        let poly = KeyGenPoly::reshare(rng, old_share.into(), degree);
+    fn reshare<R: Rng + CryptoRng>(
+        old_share: DLogShareShamir<Curve>,
+        degree: usize,
+        rng: &mut R,
+    ) -> Self {
+        let poly = KeyGenPoly::reshare(rng, old_share.into_scalar(), degree);
         let sk = EphemeralEncryptionPrivateKey::generate(rng);
         Self {
             poly: Some(poly),
@@ -382,7 +386,7 @@ fn decrypt_key_gen_ciphertexts(
     intermediates: KeyGenIntermediateValues,
     sharing_type: Contributions,
     pks: &[EphemeralEncryptionPublicKey],
-) -> eyre::Result<DLogShareShamir> {
+) -> eyre::Result<DLogShareShamir<Curve>> {
     let KeyGenIntermediateValues { sk, poly: _ } = intermediates;
     // In some later version, we maybe need some meaningful way
     // to tell which party produced a wrong ciphertext. Currently,
@@ -416,8 +420,8 @@ fn decrypt_key_gen_ciphertexts(
         })
         .collect::<eyre::Result<Vec<_>>>()?;
     match sharing_type {
-        Contributions::Full => Ok(DLogShareShamir::from(keygen::accumulate_shares(&shares))),
-        Contributions::Shamir(lagrange) => Ok(DLogShareShamir::from(
+        Contributions::Full => Ok(DLogShareShamir::new(keygen::accumulate_shares(&shares))),
+        Contributions::Shamir(lagrange) => Ok(DLogShareShamir::new(
             keygen::accumulate_lagrange_shares(&shares, &lagrange),
         )),
     }

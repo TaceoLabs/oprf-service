@@ -25,11 +25,13 @@ use oprf_store::{
 };
 use oprf_types::crypto::PartyId;
 use oprf_types::service::NodeInformation;
-use oprf_types::{OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
+use oprf_types::{Curve, OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
 use secrecy::SecretString;
 use sqlx::Row;
 use sqlx::{PgConnection, postgres::PgRow};
 use uuid::Uuid;
+
+type Share = DLogShareShamir<Curve>;
 
 type Fixture = (PostgresDb, Arc<SharedPostgres>, SanitizedSchema);
 
@@ -312,7 +314,7 @@ async fn setup_pending_share(
     pg_connection: &mut PgConnection,
     oprf_key_id: OprfKeyId,
     pending_epoch: ShareEpoch,
-    share: &DLogShareShamir,
+    share: &Share,
 ) -> eyre::Result<()> {
     let row = RowId {
         kind: Kind::PendingShare,
@@ -347,7 +349,7 @@ fn assert_row_matches(
     row: &PgRow,
     should_format: StorageFormat,
     should_oprf_key_id: OprfKeyId,
-    should_share: Option<DLogShareShamir>,
+    should_share: Option<Share>,
     should_epoch: ShareEpoch,
     should_public_key: OprfPublicKey,
 ) {
@@ -384,7 +386,7 @@ fn assert_row_matches(
             .expect("Can open");
         ark_babyjubjub::Fr::deserialize_uncompressed(plaintext.as_slice()).expect("Can deserialize")
     });
-    let should_share = should_share.map(ark_babyjubjub::Fr::from);
+    let should_share = should_share.map(Share::into_scalar);
     assert_eq!(should_share, is_share);
     assert_eq!(i64::from(should_epoch.into_inner()), is_epoch);
     assert_eq!(
@@ -465,7 +467,7 @@ async fn store_pending_share_without_intermediates_fails(
     let (secret_manager, _pg, _) = postgres_db_with(format).await?;
     let oprf_key_id = OprfKeyId::new(U160::from(42));
     let epoch = ShareEpoch::new(42);
-    let share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     let err = secret_manager
         .store_pending_dlog_share(oprf_key_id, epoch, share)
@@ -516,7 +518,7 @@ async fn abort_keygen_is_idempotent_and_preserves_confirmed_share(
     let epoch = ShareEpoch::new(42);
     let next_epoch = epoch.next();
     let public_key = OprfPublicKey::new(rand::random());
-    let share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     setup_pending_share(&secret_manager, &mut conn, oprf_key_id, epoch, &share).await?;
     secret_manager
@@ -547,9 +549,9 @@ async fn store_dlog_share_and_fetch_previous(format: StorageFormat) -> eyre::Res
     let epoch0 = ShareEpoch::default();
     let epoch1 = epoch0.next();
     let epoch2 = epoch1.next();
-    let should_epoch_0_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
-    let should_epoch_1_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
-    let should_epoch_2_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_0_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_1_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_2_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
     // EPOCH 0
     // store at epoch 0
     setup_pending_share(
@@ -588,8 +590,8 @@ async fn store_dlog_share_and_fetch_previous(format: StorageFormat) -> eyre::Res
         .await?
         .expect("should be some");
     assert_eq!(
-        ark_babyjubjub::Fr::from(is_epoch_0_share),
-        ark_babyjubjub::Fr::from(should_epoch_0_share.clone())
+        is_epoch_0_share.into_scalar(),
+        should_epoch_0_share.clone().into_scalar()
     );
 
     // EPOCH 1
@@ -623,8 +625,8 @@ async fn store_dlog_share_and_fetch_previous(format: StorageFormat) -> eyre::Res
         .await?
         .expect("should be some");
     assert_eq!(
-        ark_babyjubjub::Fr::from(is_epoch_1_share),
-        ark_babyjubjub::Fr::from(should_epoch_1_share.clone())
+        is_epoch_1_share.into_scalar(),
+        should_epoch_1_share.clone().into_scalar()
     );
     // now should return none when fetching epoch 0
     let should_no_share = secret_manager
@@ -654,8 +656,8 @@ async fn store_dlog_share_and_fetch_previous(format: StorageFormat) -> eyre::Res
         .await?
         .expect("should be some");
     assert_eq!(
-        ark_babyjubjub::Fr::from(is_epoch_2_share),
-        ark_babyjubjub::Fr::from(should_epoch_2_share.clone())
+        is_epoch_2_share.into_scalar(),
+        should_epoch_2_share.clone().into_scalar()
     );
 
     let epoch_2_dump = all_rows(&mut pg_connection).await?;
@@ -681,8 +683,8 @@ async fn store_dlog_share_as_consumer(format: StorageFormat) -> eyre::Result<()>
     let public_key = OprfPublicKey::new(rand::random());
     let epoch42 = ShareEpoch::new(42);
     let epoch128 = ShareEpoch::new(128);
-    let should_epoch_42_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
-    let should_epoch_128_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_42_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_128_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     //store epoch 42 without inserting anything beforehand
     setup_pending_share(
@@ -744,7 +746,7 @@ async fn try_retrieve_random_empty_epochs(format: StorageFormat) -> eyre::Result
     let oprf_key_id = OprfKeyId::new(U160::from(42));
     let public_key = OprfPublicKey::new(rand::random());
     let epoch42 = ShareEpoch::new(42);
-    let should_epoch_42_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_42_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     //store epoch 42 without inserting anything beforehand
     setup_pending_share(
@@ -800,7 +802,7 @@ async fn confirm_after_abort_keygen_fails(format: StorageFormat) -> eyre::Result
     let oprf_key_id = OprfKeyId::new(U160::from(42));
     let public_key = OprfPublicKey::new(rand::random());
     let epoch = ShareEpoch::new(42);
-    let share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     setup_pending_share(&secret_manager, &mut conn, oprf_key_id, epoch, &share).await?;
     secret_manager.abort_keygen(oprf_key_id).await?;
@@ -827,7 +829,7 @@ async fn confirm_same_epoch_without_restaging_is_idempotent(
     let oprf_key_id = OprfKeyId::new(U160::from(42));
     let public_key = OprfPublicKey::new(rand::random());
     let epoch42 = ShareEpoch::new(42);
-    let should_epoch_42_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_42_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     //store epoch 42 without inserting anything beforehand
     setup_pending_share(
@@ -887,8 +889,8 @@ async fn confirm_same_epoch_after_restaging_is_idempotent(
     let oprf_key_id = OprfKeyId::new(U160::from(42));
     let public_key = OprfPublicKey::new(rand::random());
     let epoch42 = ShareEpoch::new(42);
-    let original_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
-    let retried_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let original_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
+    let retried_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     setup_pending_share(
         &secret_manager,
@@ -931,10 +933,7 @@ async fn confirm_same_epoch_after_restaging_is_idempotent(
         .get_share_by_epoch(oprf_key_id, epoch42)
         .await?
         .expect("share should still be present");
-    assert_eq!(
-        ark_babyjubjub::Fr::from(stored_share),
-        ark_babyjubjub::Fr::from(original_share)
-    );
+    assert_eq!(stored_share.into_scalar(), original_share.into_scalar());
     assert_eq!(
         intermediate_count(oprf_key_id, &mut pg_connection).await?,
         0
@@ -953,7 +952,7 @@ async fn delete_oprf_key_material_is_idempotent_and_soft_deletes_share(
     let public_key = OprfPublicKey::new(rand::random());
     let epoch = ShareEpoch::new(42);
     let next_epoch = epoch.next();
-    let share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     setup_pending_share(&secret_manager, &mut conn, oprf_key_id, epoch, &share).await?;
     secret_manager
@@ -997,7 +996,7 @@ async fn confirm_deleted_share_returns_store_on_deleted_share(
     let public_key = OprfPublicKey::new(rand::random());
     let epoch = ShareEpoch::new(42);
     let next_epoch = epoch.next();
-    let share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     setup_pending_share(&secret_manager, &mut conn, oprf_key_id, epoch, &share).await?;
     secret_manager
@@ -1005,7 +1004,7 @@ async fn confirm_deleted_share_returns_store_on_deleted_share(
         .await?;
     secret_manager.delete_oprf_key_material(oprf_key_id).await?;
 
-    let next_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let next_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
     setup_pending_share(
         &secret_manager,
         &mut conn,
@@ -1043,7 +1042,7 @@ async fn test_delete(format: StorageFormat) -> eyre::Result<()> {
     let oprf_key_id = OprfKeyId::new(U160::from(42));
     let public_key = OprfPublicKey::new(rand::random());
     let epoch42 = ShareEpoch::new(42);
-    let should_epoch_42_share = DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>());
+    let should_epoch_42_share = Share::new(rand::random::<ark_babyjubjub::Fr>());
 
     // should work but shouldn't have any effect
     secret_manager.delete_oprf_key_material(oprf_key_id).await?;
@@ -1229,8 +1228,8 @@ fn consumer_intermediates() -> KeyGenIntermediateValues {
     oprf_store::codec::from_bytes(&bytes).expect("valid intermediates")
 }
 
-fn random_share() -> DLogShareShamir {
-    DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>())
+fn random_share() -> Share {
+    Share::new(rand::random::<ark_babyjubjub::Fr>())
 }
 
 /// Stages and confirms a random share through `db`.
@@ -1462,8 +1461,8 @@ async fn pending_share_follows_row_data_key() -> eyre::Result<()> {
         .await?
         .expect("share is stored");
     assert_eq!(
-        ark_babyjubjub::Fr::from(read),
-        ark_babyjubjub::Fr::from(share),
+        read.into_scalar(),
+        share.into_scalar(),
         "share must read back"
     );
     Ok(())
@@ -1472,11 +1471,11 @@ async fn pending_share_follows_row_data_key() -> eyre::Result<()> {
 /// The values seeded by [`seed_direct_rows`].
 struct Seeded {
     /// Live shares: key id, epoch, share.
-    live: Vec<(OprfKeyId, ShareEpoch, DLogShareShamir)>,
+    live: Vec<(OprfKeyId, ShareEpoch, Share)>,
     /// The soft-deleted share.
     deleted: OprfKeyId,
     /// In-progress rows: key id, pending epoch, intermediates bytes, pending share.
-    in_progress: Vec<(OprfKeyId, ShareEpoch, Vec<u8>, Option<DLogShareShamir>)>,
+    in_progress: Vec<(OprfKeyId, ShareEpoch, Vec<u8>, Option<Share>)>,
 }
 
 /// Seeds through a direct-only `db`: two live shares, one soft-deleted share, one in-progress
@@ -1583,8 +1582,8 @@ async fn assert_seeded_values(db: &PostgresDb, seeded: &Seeded) -> eyre::Result<
             .await?
             .expect("live share is stored");
         assert_eq!(
-            ark_babyjubjub::Fr::from(read),
-            ark_babyjubjub::Fr::from(share.clone()),
+            read.into_scalar(),
+            share.clone().into_scalar(),
             "share of {oprf_key_id} must read back"
         );
     }
@@ -1599,8 +1598,8 @@ async fn assert_seeded_values(db: &PostgresDb, seeded: &Seeded) -> eyre::Result<
             PostgresDb::fetch_pending_share_inner(&db.crypto, *oprf_key_id, *epoch, &db.pool)
                 .await?;
         assert_eq!(
-            read_pending.map(ark_babyjubjub::Fr::from),
-            pending.clone().map(ark_babyjubjub::Fr::from),
+            read_pending.map(Share::into_scalar),
+            pending.clone().map(Share::into_scalar),
             "pending share of {oprf_key_id} must read back"
         );
     }
