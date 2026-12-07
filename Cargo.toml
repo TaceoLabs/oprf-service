@@ -32,6 +32,8 @@ ark-serde-compat = { package = "taceo-ark-serde-compat", version = "0.6.2", defa
 ark-serialize = "0.6"
 async-trait = "0.1"
 aws-config = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+aws-nitro-enclaves-nsm-api = "0.5"
 aws-sdk-kms = { version = "1", default-features = false, features = ["behavior-version-latest", "default-https-client", "rt-tokio"] }
 axum = "0.8"
 axum-extra = "0.12"
