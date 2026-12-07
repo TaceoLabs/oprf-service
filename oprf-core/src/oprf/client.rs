@@ -7,9 +7,10 @@ use ark_ff::Zero;
 
 use crate::dlog_equality::{DLogEqualityProof, InvalidProof};
 
+use crate::babyjubjub::mappings;
 use crate::oprf::{
     Affine, BaseField, BlindedOprfRequest, BlindedOprfResponse, BlindingFactor, Curve,
-    PreparedBlindingFactor, mappings,
+    PreparedBlindingFactor,
 };
 
 /// Blinds a query for the OPRF server using a randomly generated blinding factor.

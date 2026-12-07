@@ -19,7 +19,6 @@ pub(crate) type Projective = ark_babyjubjub::EdwardsProjective;
 pub(crate) type ScalarField = <Curve as PrimeGroup>::ScalarField;
 
 pub mod client;
-pub mod mappings;
 #[cfg(feature = "server")]
 pub mod server;
 
@@ -149,9 +148,12 @@ mod tests {
 
     use ark_ff::PrimeField as _;
 
-    use crate::oprf::{
-        self,
-        server::{OprfKey, OprfServer},
+    use crate::{
+        babyjubjub::mappings,
+        oprf::{
+            self,
+            server::{OprfKey, OprfServer},
+        },
     };
 
     use super::*;
