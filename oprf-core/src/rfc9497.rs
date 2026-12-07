@@ -322,3 +322,6 @@ mod sealed {
         fn hash_to_scalar(input: &[&[u8]], dst: &[&[u8]]) -> Self::Scalar;
     }
 }
+
+#[cfg(test)]
+mod tests;
