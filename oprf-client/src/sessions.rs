@@ -182,6 +182,10 @@ pub async fn init_sessions<OprfRequestAuth: Clone + Serialize + 'static>(
                     .or_insert_with(|| OprfSessions::with_capacity(epoch, threshold));
                 tracing::debug!("received session for epoch: {epoch}");
                 let service = session.service.clone();
+                if resp.party_id.into_inner() == u16::MAX {
+                    tracing::warn!("{service} sent a Party ID without a share index!");
+                    continue;
+                }
                 if let Err(duplicate_service) = epoch_session.push(session, resp) {
                     tracing::warn!("{duplicate_service} and {service} send same Party ID!");
                     continue;
