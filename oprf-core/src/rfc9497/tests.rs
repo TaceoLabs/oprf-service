@@ -115,7 +115,7 @@ fn p384_decoding_is_strict() {
     );
     let uncompressed = {
         use p384::elliptic_curve::sec1::ToEncodedPoint as _;
-        P384Sha384::generator().0.to_encoded_point(false)
+        P384Sha384::generator().point().to_encoded_point(false)
     };
     let mut compact = P384Sha384::generator().to_bytes().to_vec();
     compact[0] = 0x05;
@@ -296,7 +296,7 @@ where
         .expect("voprf can decode proof");
     let output = client
         .state
-        .finalize(input, &evaluation, &proof, public_key.0)
+        .finalize(input, &evaluation, &proof, public_key.point())
         .expect("voprf accepts the threshold evaluation and proof");
 
     let expected = VoprfServer::<V>::new_with_key(&S::Group::serialize_scalar(key))

@@ -211,10 +211,22 @@ impl<S: Suite> Ciphersuite for S {
 }
 
 /// A group element of an RFC 9497 suite.
+///
+/// Wraps the point type of the suite's group, every value of which is a group element.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Element<S: Suite>(S::Point);
 
 impl<S: Suite> Element<S> {
+    /// Wraps a point of the suite's group.
+    pub const fn new(point: S::Point) -> Self {
+        Self(point)
+    }
+
+    /// The wrapped point, for use with other RFC 9497 implementations.
+    pub const fn point(self) -> S::Point {
+        self.0
+    }
+
     fn to_bytes(self) -> impl AsRef<[u8]> + Deref<Target = [u8]> {
         S::Group::serialize_elem(self.0)
     }
@@ -300,7 +312,7 @@ fn deserialize_bytes<'de, D: Deserializer<'de>>(
     if d.is_human_readable() {
         d.deserialize_seq(ByteSeqVisitor { max_len })
     } else {
-        d.deserialize_bytes(ByteStringVisitor)
+        d.deserialize_bytes(ByteStringVisitor { max_len })
     }
 }
 
@@ -328,16 +340,21 @@ impl<'de> de::Visitor<'de> for ByteSeqVisitor {
     }
 }
 
-struct ByteStringVisitor;
+struct ByteStringVisitor {
+    max_len: usize,
+}
 
 impl de::Visitor<'_> for ByteStringVisitor {
     type Value = Zeroizing<Vec<u8>>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("a byte string")
+        write!(f, "a byte string of at most {} bytes", self.max_len)
     }
 
     fn visit_bytes<E: de::Error>(self, v: &[u8]) -> Result<Self::Value, E> {
+        if v.len() > self.max_len {
+            return Err(de::Error::invalid_length(v.len(), &self));
+        }
         Ok(Zeroizing::new(v.to_vec()))
     }
 }
