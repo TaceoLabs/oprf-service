@@ -197,7 +197,7 @@ impl ops::Mul<Fr> for Point {
 
 /// Error indicating a point that is not on the curve or not in the prime-order subgroup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(clippy::exhaustive_structs, reason = "Simple error for a single use")]
+#[non_exhaustive]
 pub struct InvalidPoint;
 
 impl fmt::Display for InvalidPoint {
