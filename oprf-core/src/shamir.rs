@@ -8,8 +8,7 @@ use crate::ciphersuite::Ciphersuite;
 
 /// Computes the Lagrange coefficients (for interpolating at zero) of all provided party identifiers.
 ///
-/// # Panics
-/// If `parties` contains duplicates.
+/// Duplicates in `parties` are not detected and yield wrong coefficients.
 #[must_use]
 pub fn lagrange_from_coeff<C: Ciphersuite>(parties: &[u16]) -> Vec<C::Scalar> {
     parties
@@ -20,9 +19,12 @@ pub fn lagrange_from_coeff<C: Ciphersuite>(parties: &[u16]) -> Vec<C::Scalar> {
 
 /// Computes the Lagrange coefficient (for interpolating at zero) of `my_id` within `parties`.
 ///
-/// # Panics
-/// If `parties` contains duplicates.
+/// Duplicates in `parties` are not detected and yield a wrong coefficient.
 #[must_use]
+#[expect(
+    clippy::missing_panics_doc,
+    reason = "the denominator is a product of differences of distinct identifiers"
+)]
 pub fn single_lagrange_from_coeff<C: Ciphersuite>(my_id: u16, parties: &[u16]) -> C::Scalar {
     let mut num = C::scalar_from_u64(1);
     let mut den = C::scalar_from_u64(1);
@@ -34,7 +36,7 @@ pub fn single_lagrange_from_coeff<C: Ciphersuite>(my_id: u16, parties: &[u16]) -
             den = den * (j - i);
         }
     }
-    num * C::invert_scalar(den).expect("party identifiers are distinct")
+    num * C::invert_scalar(den).expect("the denominator is not zero")
 }
 
 /// Evaluates the polynomial with coefficients `poly` (low to high degree) at `x`.
