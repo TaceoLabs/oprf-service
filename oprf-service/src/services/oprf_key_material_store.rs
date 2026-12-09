@@ -29,15 +29,8 @@ use crate::{
 /// Storage for [`OprfKeyMaterial`]s.
 #[derive(Clone)]
 pub struct OprfKeyMaterialStore {
-    store: Cache<OprfKeyId, CachedKeyMaterial>,
+    store: Cache<OprfKeyId, OprfKeyMaterial>,
     secret_manager: SecretManagerService,
-}
-
-/// An [`OprfKeyMaterial`] together with its validated public key.
-#[derive(Clone)]
-struct CachedKeyMaterial {
-    key_material: OprfKeyMaterial,
-    public_key: Point,
 }
 
 /// The session obtained after calling `partial_commit`. Doesn't implement `Debug/Clone` to not accidentally leak private data and prevent reusing the same session.
@@ -45,12 +38,11 @@ pub(crate) struct OprfSession {
     oprf_key_id: OprfKeyId,
     dlog_session: DLogSessionShamir<Curve>,
     key_material: OprfKeyMaterial,
-    public_key: Point,
 }
 
 impl OprfSession {
     /// Returns the public part of the [`OprfSession`], the [`OprfPublicKeyWithEpoch`].
-    pub(crate) const fn public_key_with_epoch(&self) -> OprfPublicKeyWithEpoch {
+    pub(crate) fn public_key_with_epoch(&self) -> OprfPublicKeyWithEpoch {
         self.key_material.public_key_with_epoch()
     }
 
@@ -97,10 +89,7 @@ impl OprfKeyMaterialStore {
         oprf_key_id: OprfKeyId,
     ) -> Result<(OprfSession, PartialDLogCommitmentsShamir<Curve>), Arc<SecretManagerError>> {
         tracing::trace!("computing partial commitment");
-        let CachedKeyMaterial {
-            key_material,
-            public_key,
-        } = self.try_get(oprf_key_id).await?;
+        let key_material = self.try_get(oprf_key_id).await?;
         let (dlog_session, commitment) = DLogSessionShamir::partial_commitments(
             point_b,
             key_material.share(),
@@ -111,7 +100,6 @@ impl OprfKeyMaterialStore {
             oprf_key_id,
             dlog_session,
             key_material,
-            public_key,
         };
         Ok((session, commitment))
     }
@@ -131,7 +119,6 @@ impl OprfKeyMaterialStore {
             oprf_key_id: _,
             dlog_session,
             key_material,
-            public_key,
         } = session;
         let lagrange_coefficient = shamir::single_lagrange_from_coeff::<Curve>(
             my_party_id.into_inner() + 1,
@@ -140,7 +127,7 @@ impl OprfKeyMaterialStore {
         dlog_session.challenge(
             session_id,
             key_material.share(),
-            public_key,
+            key_material.public_key_point(),
             challenge,
             lagrange_coefficient,
         )
@@ -151,21 +138,17 @@ impl OprfKeyMaterialStore {
         &self,
         oprf_key_id: OprfKeyId,
     ) -> Result<OprfPublicKeyWithEpoch, Arc<SecretManagerError>> {
-        Ok(self
-            .try_get(oprf_key_id)
-            .await?
-            .key_material
-            .public_key_with_epoch())
+        Ok(self.try_get(oprf_key_id).await?.public_key_with_epoch())
     }
 
     async fn try_get(
         &self,
         oprf_key_id: OprfKeyId,
-    ) -> Result<CachedKeyMaterial, Arc<SecretManagerError>> {
+    ) -> Result<OprfKeyMaterial, Arc<SecretManagerError>> {
         let key_material = self
             .store
             .entry(oprf_key_id)
-            .or_try_insert_with(self.load(oprf_key_id))
+            .or_try_insert_with(self.secret_manager.get_oprf_key_material(oprf_key_id))
             .await?;
         if key_material.is_fresh() {
             self.store.run_pending_tasks().await;
@@ -175,18 +158,5 @@ impl OprfKeyMaterialStore {
             metrics::secrets::hit();
         }
         Ok(key_material.into_value())
-    }
-
-    async fn load(&self, oprf_key_id: OprfKeyId) -> Result<CachedKeyMaterial, SecretManagerError> {
-        let key_material = self
-            .secret_manager
-            .get_oprf_key_material(oprf_key_id)
-            .await?;
-        let public_key = Point::try_from(key_material.public_key().inner())
-            .map_err(|err| eyre::eyre!("stored public key of OPRF key-id {oprf_key_id}: {err}"))?;
-        Ok(CachedKeyMaterial {
-            key_material,
-            public_key,
-        })
     }
 }

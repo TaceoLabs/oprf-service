@@ -306,11 +306,10 @@ impl SecretManager for PostgresSecretManager {
             })?;
         }
         match row.open(&self.crypto) {
-            Ok(stored) => Ok(OprfKeyMaterial::new(
-                stored.share,
-                stored.public_key,
-                stored.epoch,
-            )),
+            Ok(stored) => OprfKeyMaterial::new(stored.share, stored.public_key, stored.epoch)
+                .map_err(|err| {
+                    eyre::eyre!("stored public key of OPRF key-id {oprf_key_id}: {err}").into()
+                }),
             Err(StoreError::Envelope(err)) => {
                 if let Some(reason) = rejection(&err) {
                     reject(oprf_key_id, reason);
