@@ -40,7 +40,27 @@ fn blinded_query_is_decoded_and_validated() {
     outside_subgroup["blinded_query"] = serde_json::json!([(-x).to_string(), (-y).to_string()]);
     assert!(
         serde_json::from_str::<OprfRequest<String>>(&outside_subgroup.to_string()).is_err(),
-        "point outside the subgroup must be rejected"
+        "JSON point outside the subgroup must be rejected"
+    );
+
+    let mut compressed = Vec::new();
+    EdwardsAffine::new_unchecked(-x, -y)
+        .serialize_compressed(&mut compressed)
+        .expect("can serialize");
+    let mut cbor: ciborium::Value =
+        ciborium::from_reader(from_hex(&golden["oprf_request"]["cbor"]).as_slice())
+            .expect("golden CBOR is valid");
+    cbor.as_map_mut()
+        .expect("request is a map")
+        .iter_mut()
+        .find(|(key, _)| key.as_text() == Some("blinded_query"))
+        .expect("request has a blinded_query field")
+        .1 = ciborium::Value::Bytes(compressed);
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&cbor, &mut bytes).expect("can encode as CBOR");
+    assert!(
+        ciborium::from_reader::<OprfRequest<String>, _>(bytes.as_slice()).is_err(),
+        "CBOR point outside the subgroup must be rejected"
     );
 }
 
