@@ -4,7 +4,7 @@
 
 use ark_babyjubjub::{EdwardsAffine, Fq, Fr};
 use ark_ec::{AffineRepr as _, CurveGroup as _};
-use ark_ff::{PrimeField as _, UniformRand as _};
+use ark_ff::{BigInteger as _, PrimeField as _, UniformRand as _};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
 use rand::SeedableRng as _;
 use rand_chacha::ChaCha20Rng;
@@ -15,7 +15,7 @@ use taceo_oprf_core::{
         DLogCommitmentsShamir, DLogProofShareShamir, DLogSessionShamir, DLogShareShamir,
         PartialDLogCommitmentsShamir,
     },
-    keygen::KeyGenPoly,
+    keygen::{self, KeyGenPoly},
     oprf::{self, BlindedOprfResponse, BlindingFactor},
     shamir,
 };
@@ -123,7 +123,8 @@ fn invalid_encodings_are_rejected() {
         "JSON scalar must be reduced"
     );
     assert!(
-        from_cbor_value::<DLogShareShamir>(&ciborium::Value::Bytes(vec![0xff; 32])).is_err(),
+        from_cbor_value::<DLogShareShamir>(&ciborium::Value::Bytes(Fr::MODULUS.to_bytes_le()))
+            .is_err(),
         "CBOR scalar must be reduced"
     );
 }
@@ -139,6 +140,40 @@ fn canonical_serialization_matches_golden() {
 
     let poly = KeyGenPoly::new(&mut ChaCha20Rng::seed_from_u64(SEED), DEGREE);
     assert_canonical_encoding(&poly, &canonical["key_gen_poly"]);
+}
+
+#[test]
+fn share_encryption_matches_golden() {
+    let mut rng = ChaCha20Rng::seed_from_u64(SEED);
+    let poly = KeyGenPoly::new(&mut rng, DEGREE);
+    let [sender_secret, recipient_secret] = [(); 2].map(|()| Fr::rand(&mut rng));
+    let [sender_public, recipient_public] =
+        [sender_secret, recipient_secret].map(|sk| (EdwardsAffine::generator() * sk).into_affine());
+
+    let encrypted = poly.gen_share(0, &sender_secret, recipient_public, &mut rng);
+    let share = shamir::evaluate_poly(poly.coeffs(), Fr::from(1));
+    assert_eq!(
+        json!({
+            "sender_pk": point_json(sender_public),
+            "recipient_sk": recipient_secret.to_string(),
+            "commitment": point_json(encrypted.commitment),
+            "ciphertext": encrypted.ciphertext.to_string(),
+            "nonce": encrypted.nonce.to_string(),
+            "share": share.to_string(),
+        }),
+        golden()["share_encryption"],
+        "the seeded share encryption must reproduce the golden values"
+    );
+    assert_eq!(
+        keygen::decrypt_share(
+            &recipient_secret,
+            sender_public,
+            encrypted.ciphertext,
+            encrypted.nonce
+        ),
+        Some(share),
+        "the golden ciphertext must decrypt to the golden share"
+    );
 }
 
 /// Runs the two-round protocol with `USED_PARTIES` out of `NUM_PARTIES` and returns everything it produced.
@@ -202,6 +237,8 @@ fn threshold_run() -> Value {
     );
 
     json!({
+        "public_key": point_json(public_key),
+        "blinded_query": point_json(blinded_query),
         "shares": shares,
         "partial_commitments": partial_commitments,
         "commitments": commitments,
@@ -263,6 +300,10 @@ fn from_cbor_value<T: DeserializeOwned>(
     let mut bytes = Vec::new();
     ciborium::into_writer(value, &mut bytes).expect("can encode as CBOR");
     ciborium::from_reader::<T, _>(bytes.as_slice())
+}
+
+fn point_json(point: EdwardsAffine) -> Value {
+    json!([point.x.to_string(), point.y.to_string()])
 }
 
 fn coordinate(decimal: &Value) -> Fq {
