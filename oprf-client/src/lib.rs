@@ -544,8 +544,12 @@ where
         auth,
     };
 
-    let (oprf_public_key, epoch, challenge, responses) =
-        distributed_oprf_core(services, threshold, oprf_req, connector).await?;
+    let DistributedOprfCoreOutput {
+        oprf_public_key,
+        epoch,
+        challenge,
+        responses,
+    } = distributed_oprf_core(services, threshold, oprf_req, connector).await?;
 
     finalize_distributed_oprf(FinalizeDistributedOprfArgs {
         request_id,
@@ -688,7 +692,7 @@ where
 /// 5. Combines and verifies the `DLog` equality proof from the services.
 ///
 /// # Returns
-/// A tuple of the [`OprfPublicKey`] used, the [`ShareEpoch`] the nodes agreed on, the combined [`BlindedOprfResponse`], and the verified [`DLogEqualityProof`].
+/// The [`DistributedOprfCoreOutput`], whose proof shares are not verified yet.
 ///
 /// # Arguments
 /// - `services`: List of WebSocket URIs of the OPRF nodes to contact (must be unique). See the helper functions [`to_oprf_uri`] and [`to_oprf_uri_many`].
@@ -708,24 +712,12 @@ where
     clippy::missing_panics_doc,
     reason = "Can't really panic due to promises from called method"
 )]
-#[allow(
-    clippy::type_complexity,
-    reason = "the tuple mirrors the fields of FinalizeDistributedOprfArgs"
-)]
 pub async fn distributed_oprf_core<OprfRequestAuth>(
     services: &[Uri],
     threshold: usize,
     req: OprfRequest<OprfRequestAuth>,
     connector: Connector,
-) -> Result<
-    (
-        OprfPublicKey,
-        ShareEpoch,
-        DLogCommitmentsShamir<Curve>,
-        Vec<DLogProofShareShamir<Curve>>,
-    ),
-    Error,
->
+) -> Result<DistributedOprfCoreOutput, Error>
 where
     OprfRequestAuth: Clone + Serialize + 'static,
 {
@@ -771,7 +763,24 @@ where
         .await
         .map_err(Error::CannotFinishSession)?;
 
-    Ok((oprf_public_key, epoch, challenge, responses))
+    Ok(DistributedOprfCoreOutput {
+        oprf_public_key,
+        epoch,
+        challenge,
+        responses,
+    })
+}
+
+/// What [`distributed_oprf_core`] collected from the nodes.
+pub struct DistributedOprfCoreOutput {
+    /// The public key of the OPRF, consistent across all nodes.
+    pub oprf_public_key: OprfPublicKey,
+    /// The `ShareEpoch` the nodes agreed on.
+    pub epoch: ShareEpoch,
+    /// The combined `DLog` commitments used to generate the challenge.
+    pub challenge: DLogCommitmentsShamir<Curve>,
+    /// The proof shares collected from each node.
+    pub responses: Vec<DLogProofShareShamir<Curve>>,
 }
 
 /// Arguments required to finalize the distributed OPRF protocol after the network-facing part has completed.
@@ -904,6 +913,7 @@ pub fn generate_challenge_request(sessions: &OprfSessions) -> DLogCommitmentsSha
     let contributing_parties = sessions
         .party_ids
         .iter()
+        // init_sessions rejects the one party ID this would overflow for
         .map(|id| id.into_inner() + 1)
         .collect::<Vec<_>>();
     // Combine commitments from all sessions and create a single challenge
