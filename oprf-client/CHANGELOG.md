@@ -2,6 +2,31 @@
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-client-v0.10.9...taceo-oprf-client-v0.11.0)
+
+### 🐛 Bug Fixes
+
+
+- *(client)* Skip a node whose party id has no share index - ([29fd237](https://github.com/TaceoLabs/oprf-service/commit/29fd2370210b14be8ba6bc95d851e3ed7261bd0b))
+
+### 🚜 Refactor
+
+
+- *(client)* [**breaking**] Return a struct from distributed_oprf_core - ([1eb8004](https://github.com/TaceoLabs/oprf-service/commit/1eb8004ca57aa7fe0cf36cf00f223f70bdc0790f))
+- *(client)* [**breaking**] Use the ciphersuite for the output hash and the proof verification - ([42e3fd9](https://github.com/TaceoLabs/oprf-service/commit/42e3fd935b01aea1321b7cdc5e0e957233216e14))
+- *(core)* [**breaking**] Bind the Lagrange helpers on the ciphersuite - ([089781c](https://github.com/TaceoLabs/oprf-service/commit/089781cabcb53668479b012c6af077c4ac1990ba))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### 🧪 Testing
+
+
+- *(client)* Check the output hash against core's finalize_query - ([efeab76](https://github.com/TaceoLabs/oprf-service/commit/efeab76778710f536499b5aca75d9025aace1f0c))
+
+
 ## [0.10.9](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-client-v0.10.8...taceo-oprf-client-v0.10.9)
 
 ### 🚜 Refactor

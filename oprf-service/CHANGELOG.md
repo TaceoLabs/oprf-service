@@ -2,6 +2,22 @@
 
 ## [Unreleased]
 
+## [0.21.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-service-v0.20.0...taceo-oprf-service-v0.21.0)
+
+### 🚜 Refactor
+
+
+- *(client)* [**breaking**] Return a struct from distributed_oprf_core - ([1eb8004](https://github.com/TaceoLabs/oprf-service/commit/1eb8004ca57aa7fe0cf36cf00f223f70bdc0790f))
+- *(core)* [**breaking**] Bind the Lagrange helpers on the ciphersuite - ([089781c](https://github.com/TaceoLabs/oprf-service/commit/089781cabcb53668479b012c6af077c4ac1990ba))
+- *(service,store,key-gen)* [**breaking**] Adapt to the generic core - ([9eafb07](https://github.com/TaceoLabs/oprf-service/commit/9eafb078e42682ec87fdf4cc66065f5684c3838c))
+- *(types,service)* [**breaking**] Let OprfKeyMaterial hold the validated public key - ([f80a8da](https://github.com/TaceoLabs/oprf-service/commit/f80a8dae7b15bb38b3937cab9d319610175f0604))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+
 ## [0.20.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-service-v0.19.5...taceo-oprf-service-v0.20.0)
 
 ### ⛰️ Features

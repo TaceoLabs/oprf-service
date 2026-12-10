@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-dev-client-v0.12.0...taceo-oprf-dev-client-v0.13.0)
+
+### 🚜 Refactor
+
+
+- *(dev-client,test)* [**breaking**] Adapt to the generic core - ([c19e5af](https://github.com/TaceoLabs/oprf-service/commit/c19e5af2ec61e1eefa16cb6b56b9dd659c333f0b))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+
 ## [0.12.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-dev-client-v0.11.2...taceo-oprf-dev-client-v0.12.0)
 
 ### ⛰️ Features

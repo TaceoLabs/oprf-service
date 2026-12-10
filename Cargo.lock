@@ -7092,7 +7092,7 @@ dependencies = [
 
 [[package]]
 name = "taceo-oprf"
-version = "0.22.0"
+version = "0.22.1"
 dependencies = [
  "alloy",
  "eyre",
@@ -7107,7 +7107,7 @@ dependencies = [
 
 [[package]]
 name = "taceo-oprf-client"
-version = "0.10.9"
+version = "0.11.0"
 dependencies = [
  "ark-ec",
  "axum",
@@ -7133,7 +7133,7 @@ dependencies = [
 
 [[package]]
 name = "taceo-oprf-core"
-version = "0.6.5"
+version = "0.7.0"
 dependencies = [
  "ark-bn254",
  "ark-ec",
@@ -7160,7 +7160,7 @@ dependencies = [
 
 [[package]]
 name = "taceo-oprf-dev-client"
-version = "0.12.0"
+version = "0.13.0"
 dependencies = [
  "alloy",
  "ark-ec",
@@ -7230,7 +7230,7 @@ dependencies = [
 
 [[package]]
 name = "taceo-oprf-service"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "ark-ff 0.6.0",
  "async-trait",
@@ -7275,7 +7275,7 @@ dependencies = [
 
 [[package]]
 name = "taceo-oprf-store"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "ark-ec",
@@ -7345,7 +7345,7 @@ dependencies = [
 
 [[package]]
 name = "taceo-oprf-types"
-version = "0.16.4"
+version = "0.17.0"
 dependencies = [
  "alloy",
  "ark-ff 0.6.0",

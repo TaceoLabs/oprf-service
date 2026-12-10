@@ -2,6 +2,47 @@
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-core-v0.6.5...taceo-oprf-core-v0.7.0)
+
+### ⛰️ Features
+
+
+- *(core)* [**breaking**] Remove the additive sharing variant - ([209a994](https://github.com/TaceoLabs/oprf-service/commit/209a9948468655561ae5d29600be062f5741a969))
+- *(core)* [**breaking**] Make the distributed DLog equality proof generic over the ciphersuite - ([81296e5](https://github.com/TaceoLabs/oprf-service/commit/81296e593c5504437bc22e81bcf8a56d09992d17))
+- *(core)* [**breaking**] Make the DLog equality proof generic over the ciphersuite - ([120b287](https://github.com/TaceoLabs/oprf-service/commit/120b287faa5d2481f57aa4bf6bb0ab3a059b7baf))
+- *(core)* [**breaking**] Make the OPRF client and server generic over the ciphersuite - ([5b4e182](https://github.com/TaceoLabs/oprf-service/commit/5b4e18209867c5a7cbc19bbd3dc814805ed0f7d3))
+- *(core)* [**breaking**] Add the BabyJubJub ciphersuite - ([edfaa13](https://github.com/TaceoLabs/oprf-service/commit/edfaa136e2b9e7b8632ffeb37fce9acd5c222e1f))
+- *(core)* Add the Ciphersuite trait - ([b8c7236](https://github.com/TaceoLabs/oprf-service/commit/b8c72369734ce1e29c1e7ef47892ae31cb2b91af))
+
+### 🐛 Bug Fixes
+
+
+- *(core)* Show Point in affine form in Debug output - ([d5eb113](https://github.com/TaceoLabs/oprf-service/commit/d5eb113436358a851e7955287926a03e61f0e7a5))
+
+### 🚜 Refactor
+
+
+- *(core)* Mark InvalidPoint non-exhaustive instead of allowing the lint - ([2df1284](https://github.com/TaceoLabs/oprf-service/commit/2df12848e1ecac7c9add86d8b9d3f8c7925a88f0))
+- *(core)* Keep Eq on the generic OPRF and proof types - ([0b5aec8](https://github.com/TaceoLabs/oprf-service/commit/0b5aec8ca41715ea6065036e495b2becbf0918b0))
+- *(core)* Keep keygen on the concrete BabyJubJub types - ([8a161c4](https://github.com/TaceoLabs/oprf-service/commit/8a161c49505ac01e685a3d0c2825aba8108bb2c0))
+- *(core)* [**breaking**] Bind the Lagrange helpers on the ciphersuite - ([089781c](https://github.com/TaceoLabs/oprf-service/commit/089781cabcb53668479b012c6af077c4ac1990ba))
+
+### 📚 Documentation
+
+
+- *(core)* Correct the panic docs of the Lagrange helpers - ([391c8a6](https://github.com/TaceoLabs/oprf-service/commit/391c8a60f8cc02e695d7ef67be056a7ad3f0bed5))
+- *(core)* Name the Shamir wrappers as the only users of the base DLog types - ([e3088ba](https://github.com/TaceoLabs/oprf-service/commit/e3088bac8d428988c9a21fdcc00991475de8d44c))
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### 🧪 Testing
+
+
+- *(core)* Check that no Point constructor yields a torsion component - ([9f911eb](https://github.com/TaceoLabs/oprf-service/commit/9f911ebb64ad2cc014c5deed85a26d44a37260fc))
+- *(core)* Check that the Point conversion rejects invalid points - ([7a3468f](https://github.com/TaceoLabs/oprf-service/commit/7a3468f5ef807d9247d1f7eb7a5bbf7715db9371))
+- *(core)* Pin share encryption and name the run's public values - ([483d48f](https://github.com/TaceoLabs/oprf-service/commit/483d48f56ce722dca6f7c586687da078bb8439f7))
+- *(core)* Pin BabyJubJub transcript, wire and storage bytes - ([2b80a7f](https://github.com/TaceoLabs/oprf-service/commit/2b80a7f84c6cb3f30a2c1784d964199eabb6e186))
+
+
 ## [0.6.5](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-core-v0.6.4...taceo-oprf-core-v0.6.5)
 
 ### 🚜 Refactor
