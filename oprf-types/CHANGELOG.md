@@ -2,6 +2,30 @@
 
 ## [Unreleased]
 
+## [0.17.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-types-v0.16.4...taceo-oprf-types-v0.17.0)
+
+### ⛰️ Features
+
+
+- *(types)* [**breaking**] Instantiate the core types with the Curve alias - ([44de433](https://github.com/TaceoLabs/oprf-service/commit/44de43390065fc861616698813cab61d026bc06f))
+
+### 🚜 Refactor
+
+
+- *(types,service)* [**breaking**] Let OprfKeyMaterial hold the validated public key - ([f80a8da](https://github.com/TaceoLabs/oprf-service/commit/f80a8dae7b15bb38b3937cab9d319610175f0604))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### 🧪 Testing
+
+
+- *(types)* Take the API golden values from the core run - ([f7fb5ff](https://github.com/TaceoLabs/oprf-service/commit/f7fb5ffbb27291e5076c7f6475842e3ab38811fd))
+- *(types)* Pin JSON and CBOR encoding of the node API messages - ([860f05d](https://github.com/TaceoLabs/oprf-service/commit/860f05d44667eb3738d8a9fe4c50a08849ac877b))
+
+
 ## [0.16.4](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-types-v0.16.3...taceo-oprf-types-v0.16.4)
 
 ### 🚜 Refactor

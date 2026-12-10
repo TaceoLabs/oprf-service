@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+## [0.22.1](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-v0.22.0...taceo-oprf-v0.22.1)
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+
 ## [0.22.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-v0.21.0...taceo-oprf-v0.22.0)
 
 ### ⛰️ Features

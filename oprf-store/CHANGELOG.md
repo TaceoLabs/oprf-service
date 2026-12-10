@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-store-v0.2.0...taceo-oprf-store-v0.3.0)
+
+### 🚜 Refactor
+
+
+- *(service,store,key-gen)* [**breaking**] Adapt to the generic core - ([9eafb07](https://github.com/TaceoLabs/oprf-service/commit/9eafb078e42682ec87fdf4cc66065f5684c3838c))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+
 ## [0.2.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-store-v0.1.0...taceo-oprf-store-v0.2.0)
 
 ### ⛰️ Features
