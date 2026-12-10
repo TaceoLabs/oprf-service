@@ -18,10 +18,13 @@ use ark_serialize::CanonicalDeserialize;
 use ark_serialize::CanonicalSerialize;
 #[cfg(feature = "chain")]
 use circom_types::{ark_bn254::Bn254, groth16::Proof};
-use oprf_core::ddlog_equality::shamir::DLogShareShamir;
+use oprf_core::{
+    babyjubjub::{InvalidPoint, Point},
+    ddlog_equality::shamir::DLogShareShamir,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::{ShareEpoch, api::OprfPublicKeyWithEpoch};
+use crate::{Curve, ShareEpoch, api::OprfPublicKeyWithEpoch};
 
 /// The party id of the OPRF node.
 #[derive(Debug, Clone, Serialize, Deserialize, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -236,12 +239,12 @@ impl From<PartyId> for u16 {
 ///
 /// Stores:
 /// * The [`DLogShareShamir`].
-/// * The [`OprfPublicKey`].
+/// * The public key, validated to be in the prime-order subgroup.
 /// * The [`ShareEpoch`].
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone)]
 pub struct OprfKeyMaterial {
-    share: DLogShareShamir,
-    oprf_public_key: OprfPublicKey,
+    share: DLogShareShamir<Curve>,
+    public_key: Point,
     epoch: ShareEpoch,
 }
 
@@ -249,7 +252,7 @@ impl fmt::Debug for OprfKeyMaterial {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("OprfKeyMaterial")
             .field("share", &"[redacted]")
-            .field("oprf_public_key", &self.oprf_public_key)
+            .field("public_key", &self.public_key)
             .field("epoch", &self.epoch)
             .finish()
     }
@@ -257,17 +260,19 @@ impl fmt::Debug for OprfKeyMaterial {
 
 impl OprfKeyMaterial {
     /// Creates a new [`OprfKeyMaterial`] from the provided [`DLogShareShamir`], [`OprfPublicKey`], and [`ShareEpoch`].
-    #[must_use]
-    pub const fn new(
-        share: DLogShareShamir,
+    ///
+    /// # Errors
+    /// If the public key is not on the curve or not in the prime-order subgroup.
+    pub fn new(
+        share: DLogShareShamir<Curve>,
         oprf_public_key: OprfPublicKey,
         epoch: ShareEpoch,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, InvalidPoint> {
+        Ok(Self {
             share,
-            oprf_public_key,
+            public_key: Point::try_from(oprf_public_key.inner())?,
             epoch,
-        }
+        })
     }
 
     /// Returns the latest [`ShareEpoch`].
@@ -278,7 +283,7 @@ impl OprfKeyMaterial {
 
     /// Returns the [`DLogShareShamir`].
     #[must_use]
-    pub fn share(&self) -> DLogShareShamir {
+    pub fn share(&self) -> DLogShareShamir<Curve> {
         self.share.clone()
     }
 
@@ -290,15 +295,21 @@ impl OprfKeyMaterial {
 
     /// Returns the [`OprfPublicKey`].
     #[must_use]
-    pub const fn public_key(&self) -> OprfPublicKey {
-        self.oprf_public_key
+    pub fn public_key(&self) -> OprfPublicKey {
+        OprfPublicKey(self.public_key.into())
+    }
+
+    /// Returns the public key as a group element.
+    #[must_use]
+    pub const fn public_key_point(&self) -> Point {
+        self.public_key
     }
 
     /// Returns the [`OprfPublicKeyWithEpoch`].
     #[must_use]
-    pub const fn public_key_with_epoch(&self) -> OprfPublicKeyWithEpoch {
+    pub fn public_key_with_epoch(&self) -> OprfPublicKeyWithEpoch {
         OprfPublicKeyWithEpoch {
-            key: self.oprf_public_key,
+            key: self.public_key(),
             epoch: self.epoch,
         }
     }

@@ -23,7 +23,7 @@ use taceo_oprf::service::secret_manager::{
     },
 };
 use taceo_oprf::types::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     api::{OprfPublicKeyWithEpoch, OprfResponse, oprf_error_codes},
     crypto::OprfPublicKey,
 };
@@ -222,7 +222,8 @@ async fn assert_oprf_request_succeeds(
         WireFormat::Json,
     )
     .await;
-    let _proof_share: DLogProofShareShamir = parse_json(receive(&mut ws, &what).await?, &what)?;
+    let _proof_share: DLogProofShareShamir<Curve> =
+        parse_json(receive(&mut ws, &what).await?, &what)?;
     Ok(())
 }
 

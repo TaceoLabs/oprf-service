@@ -6,6 +6,7 @@
 
 use moka::future::Cache;
 use oprf_core::{
+    babyjubjub::Point,
     ddlog_equality::shamir::{
         DLogCommitmentsShamir, DLogProofShareShamir, DLogSessionShamir,
         PartialDLogCommitmentsShamir,
@@ -13,7 +14,7 @@ use oprf_core::{
     shamir,
 };
 use oprf_types::{
-    OprfKeyId,
+    Curve, OprfKeyId,
     api::OprfPublicKeyWithEpoch,
     crypto::{OprfKeyMaterial, PartyId},
 };
@@ -35,13 +36,13 @@ pub struct OprfKeyMaterialStore {
 /// The session obtained after calling `partial_commit`. Doesn't implement `Debug/Clone` to not accidentally leak private data and prevent reusing the same session.
 pub(crate) struct OprfSession {
     oprf_key_id: OprfKeyId,
-    dlog_session: DLogSessionShamir,
+    dlog_session: DLogSessionShamir<Curve>,
     key_material: OprfKeyMaterial,
 }
 
 impl OprfSession {
     /// Returns the public part of the [`OprfSession`], the [`OprfPublicKeyWithEpoch`].
-    pub(crate) const fn public_key_with_epoch(&self) -> OprfPublicKeyWithEpoch {
+    pub(crate) fn public_key_with_epoch(&self) -> OprfPublicKeyWithEpoch {
         self.key_material.public_key_with_epoch()
     }
 
@@ -84,9 +85,9 @@ impl OprfKeyMaterialStore {
     /// Returns an error if the OPRF key is unknown.
     pub(crate) async fn partial_commit(
         &self,
-        point_b: ark_babyjubjub::EdwardsAffine,
+        point_b: Point,
         oprf_key_id: OprfKeyId,
-    ) -> Result<(OprfSession, PartialDLogCommitmentsShamir), Arc<SecretManagerError>> {
+    ) -> Result<(OprfSession, PartialDLogCommitmentsShamir<Curve>), Arc<SecretManagerError>> {
         tracing::trace!("computing partial commitment");
         let key_material = self.try_get(oprf_key_id).await?;
         let (dlog_session, commitment) = DLogSessionShamir::partial_commitments(
@@ -111,22 +112,22 @@ impl OprfKeyMaterialStore {
         session_id: Uuid,
         my_party_id: PartyId,
         session: OprfSession,
-        challenge: DLogCommitmentsShamir,
-    ) -> DLogProofShareShamir {
+        challenge: DLogCommitmentsShamir<Curve>,
+    ) -> DLogProofShareShamir<Curve> {
         tracing::trace!("finalizing proof share");
         let OprfSession {
             oprf_key_id: _,
             dlog_session,
             key_material,
         } = session;
-        let lagrange_coefficient = shamir::single_lagrange_from_coeff(
+        let lagrange_coefficient = shamir::single_lagrange_from_coeff::<Curve>(
             my_party_id.into_inner() + 1,
             challenge.get_contributing_parties(),
         );
         dlog_session.challenge(
             session_id,
             key_material.share(),
-            key_material.public_key().inner(),
+            key_material.public_key_point(),
             challenge,
             lagrange_coefficient,
         )

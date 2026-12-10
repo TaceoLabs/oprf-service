@@ -69,3 +69,4 @@ fn bar() {}
 # Commits & PRs
 
 - Commits follow the Conventional Commits specification. Group changes in meaningful small commits.
+- release-plz owns versions, changelogs and releases. Never bump crate versions or edit `CHANGELOG.md` by hand; mark breaking changes in the commit (`!` or a `BREAKING CHANGE` footer) and release-plz derives the bump.

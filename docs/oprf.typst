@@ -458,6 +458,8 @@ The main differences to @alg:add_prover_insecure are that i) each server respond
 
 In order to rewrite @alg:add_prover from additive to Shamir secret-sharing, we have to make the following changes. First, the share $k_i$ needs to be a valid Shamir share. Second, reconstructions of elements involving $k_i$ (i.e., $B$ from all $B_i$, and $s$ from $s_i$) require lagrange interpolation. The latter requires the client to chose $d+1$ servers (where $d$ is the chosen degree of the underlying sharing polynomial) as a signing set $T$. We further include $T$ in the random oracle choosing $b$ as well. We depict the final protocol in @alg:shamir_prover, highlighting the changes to @alg:add_prover in blue.
 
+#implementation[On the implemented variant][The `oprf-core` crate only implements the Shamir shared variant in @alg:shamir_prover. It is generic over a ciphersuite, i.e., the prime-order group and the hash functions, and is instantiated with BabyJubJub and Poseidon2 as described in this document.]
+
 #show: style-algorithm
 #algorithm-figure(
   "Shamir Shared Discrete Logarithm Equality Proof",

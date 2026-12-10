@@ -1,7 +1,6 @@
 use std::num::NonZeroU16;
 use std::time::{Duration, Instant};
 
-use ark_ec::AffineRepr;
 use axum::{
     Router,
     extract::{
@@ -13,8 +12,12 @@ use axum::{
 };
 use axum_extra::TypedHeader;
 use http::StatusCode;
-use oprf_core::ddlog_equality::shamir::{DLogCommitmentsShamir, DLogProofShareShamir};
+use oprf_core::{
+    ciphersuite::Ciphersuite as _,
+    ddlog_equality::shamir::{DLogCommitmentsShamir, DLogProofShareShamir},
+};
 use oprf_types::{
+    Curve,
     api::{OprfRequest, OprfRequestAuthService, OprfResponse, oprf_error_codes},
     crypto::PartyId,
 };
@@ -286,7 +289,7 @@ async fn partial_oprf_inner<ReqAuth: for<'de> Deserialize<'de> + Send + 'static>
     write_response(response, human_readable, socket).await?;
 
     let (challenge_request, still_human_readable) =
-        read_request::<DLogCommitmentsShamir>(socket).await?;
+        read_request::<DLogCommitmentsShamir<Curve>>(socket).await?;
     if still_human_readable != human_readable {
         tracing::trace!("user switched encoding between round 1 and round 2. Will reject");
         return Err(Error::UnexpectedMessage);
@@ -310,7 +313,7 @@ async fn init_session<ReqAuth: for<'de> Deserialize<'de> + Send + 'static>(
     let start_part_one = Instant::now();
     tracing::trace!("checking that blinded query is not zero...");
     // check that blinded query (B) is not the identity element
-    if init_request.blinded_query.is_zero() {
+    if init_request.blinded_query == Curve::identity() {
         return Err(Error::BlindedQueryIsIdentity);
     }
 
@@ -335,12 +338,12 @@ async fn init_session<ReqAuth: for<'de> Deserialize<'de> + Send + 'static>(
 
 #[instrument(level = "info", skip_all)]
 async fn challenge(
-    challenge: DLogCommitmentsShamir,
+    challenge: DLogCommitmentsShamir<Curve>,
     request_id: Uuid,
     party_id: PartyId,
     threshold: NonZeroU16,
     session: OprfSession,
-) -> Result<DLogProofShareShamir, Error> {
+) -> Result<DLogProofShareShamir<Curve>, Error> {
     let start_part_two = Instant::now();
     let coeffs = challenge.get_contributing_parties();
     let num_coeffs = coeffs.len();

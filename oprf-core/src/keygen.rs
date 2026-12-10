@@ -6,6 +6,9 @@
 //!
 //! We refer to [design document](https://github.com/TaceoLabs/nullifier-oracle-service/blob/491416de204dcad8d46ee1296d59b58b5be54ed9/docs/oprf.pdf) for more information about the threshold OPRF protocol.
 
+use ark_babyjubjub::{
+    EdwardsAffine as Affine, EdwardsProjective as Projective, Fq as BaseField, Fr as ScalarField,
+};
 use ark_ec::{AffineRepr, CurveGroup, VariableBaseMSM as _};
 use ark_ff::{PrimeField, UniformRand, Zero};
 use ark_serialize::{CanonicalDeserialize, CanonicalSerialize};
@@ -13,10 +16,9 @@ use itertools::izip;
 use rand::{CryptoRng, Rng};
 use zeroize::ZeroizeOnDrop;
 
-use crate::{
-    oprf::{Affine, BaseField, Projective, ScalarField},
-    shamir,
-};
+use crate::shamir;
+
+// TODO: key generation is BabyJubJub-only; it needs its own suite abstraction, new circuits and new contracts to support other curves.
 
 // From SAFE-API paper (https://eprint.iacr.org/2023/522.pdf)
 // Absorb 2, squeeze 1,  domainsep = 0x4142
@@ -147,7 +149,6 @@ pub fn decrypt_share(
 ///
 /// # Panics
 /// This method panics if the len of `shares` is lower than the len of `lagrange`. This method expects this check at callsite.
-#[must_use]
 pub fn accumulate_lagrange_pks(pks: &[Affine], lagrange: &[ScalarField]) -> Affine {
     assert!(
         pks.len() >= lagrange.len(),
@@ -283,7 +284,6 @@ impl KeyGenPoly {
     }
 
     /// Returns the commitment to the secret `a_0`.
-    #[must_use]
     pub const fn get_pk_share(&self) -> Affine {
         self.comm_share
     }
@@ -302,6 +302,7 @@ mod tests {
     use itertools::Itertools;
 
     use super::*;
+    use crate::babyjubjub::BabyJubJub;
 
     fn accumulate_pks(pks: &[Affine]) -> Affine {
         pks.iter()
@@ -310,8 +311,8 @@ mod tests {
     }
 
     fn lagrange_coeffs(degree: usize) -> Vec<ScalarField> {
-        let indices: Vec<u64> = (1..=degree as u64 + 1).collect();
-        shamir::lagrange_from_coeff(&indices)
+        let indices: Vec<u16> = (1..=u16::try_from(degree).expect("Fits into u16") + 1).collect();
+        shamir::lagrange_from_coeff::<BabyJubJub>(&indices)
     }
 
     fn test_distributed_keygen(num_parties: usize, degree: usize) {

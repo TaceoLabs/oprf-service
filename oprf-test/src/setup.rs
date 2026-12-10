@@ -15,7 +15,7 @@ use futures::StreamExt as _;
 use sqlx::PgPool;
 use taceo_oprf::core::ddlog_equality::shamir::DLogShareShamir;
 use taceo_oprf::types::OprfKeyId;
-use taceo_oprf::types::{ShareEpoch, crypto::OprfPublicKey};
+use taceo_oprf::types::{Curve, ShareEpoch, crypto::OprfPublicKey};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
@@ -35,7 +35,7 @@ pub(crate) async fn insert_key_material(
     pool: &PgPool,
     key_id: OprfKeyId,
     epoch: ShareEpoch,
-    share: DLogShareShamir,
+    share: DLogShareShamir<Curve>,
     public_key: OprfPublicKey,
 ) -> eyre::Result<()> {
     oprf_store::test_utils::insert_share(pool, key_id, epoch, &share, &public_key).await?;

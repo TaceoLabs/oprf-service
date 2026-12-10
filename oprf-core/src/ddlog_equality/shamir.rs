@@ -13,45 +13,42 @@
 //! - Methods for combining Shamir-shared commitments and proof shares via Lagrange interpolation.
 //! - Drop-in integration with the [`crate::dlog_equality`] primitives for session handling and proof creation.
 //!
-//! For the simple additive variant, see the `super::additive` submodule in this crate.
-//!
 //! Secret state wrappers purposefully do not implement `Debug` or `Clone` to avoid accidental leakage.
+use crate::ciphersuite::Ciphersuite;
 use crate::ddlog_equality::{
     DLogEqualityCommitments, DLogEqualityProofShare, DLogEqualitySession,
     PartialDLogEqualityCommitments,
 };
 use crate::dlog_equality::DLogEqualityProof;
-use ark_ec::CurveGroup;
-use ark_ec::{AffineRepr, VariableBaseMSM};
-use ark_ff::Zero;
-use ark_serialize::CanonicalDeserialize;
-use ark_serialize::CanonicalSerialize;
+use ark_serialize::{
+    CanonicalDeserialize, CanonicalSerialize, Compress, Read, SerializationError, Valid, Validate,
+    Write,
+};
 use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use zeroize::ZeroizeOnDrop;
 
-type ScalarField = ark_babyjubjub::Fr;
-type Affine = ark_babyjubjub::EdwardsAffine;
-type Projective = ark_babyjubjub::EdwardsProjective;
-
 /// Shamir Secret-share of an OPRF nullifier secret.
 ///
 /// Serializable so it can be persisted via a secret manager.
 /// Not `Debug`/`Display` to avoid accidental leaks.
-///
-#[derive(
-    Clone, Serialize, Deserialize, ZeroizeOnDrop, CanonicalSerialize, CanonicalDeserialize,
-)]
-#[serde(transparent)]
-pub struct DLogShareShamir(#[serde(with = "ark_serde_compat::field")] ScalarField);
+#[derive(Clone, Serialize, Deserialize, ZeroizeOnDrop)]
+#[serde(transparent, bound = "")]
+pub struct DLogShareShamir<C: Ciphersuite>(
+    #[serde(
+        serialize_with = "C::serialize_scalar",
+        deserialize_with = "C::deserialize_scalar"
+    )]
+    C::Scalar,
+);
 
 /// Wrapper for the internal `DLogEquality` session state in the Shamir-sharing variant.
 ///
 /// Stores non-clonable, non-debug secret state for a threshold party during the `DLogEquality` protocol.
 /// Used to generate the commitment shares and construct the proof share for Shamir secret sharing.
 #[derive(ZeroizeOnDrop)]
-pub struct DLogSessionShamir(DLogEqualitySession);
+pub struct DLogSessionShamir<C: Ciphersuite>(DLogEqualitySession<C>);
 
 /// Commitment aggregation object for the Shamir `DLogEquality` protocol.
 ///
@@ -59,58 +56,127 @@ pub struct DLogSessionShamir(DLogEqualitySession);
 /// together the aggregate commitments and participating party identifiers as reconstructed
 /// via Shamir Lagrange interpolation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct DLogCommitmentsShamir(DLogEqualityCommitments);
+#[serde(transparent, bound = "")]
+pub struct DLogCommitmentsShamir<C: Ciphersuite>(DLogEqualityCommitments<C>);
 
 /// Per-party commitment shares for Shamir `DLogEquality` protocol.
 ///
 /// Wraps and serializes individual party commitments to the distributed `DLogEquality` proof,
 /// in the context of Shamir secret sharing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PartialDLogCommitmentsShamir(PartialDLogEqualityCommitments);
+#[serde(transparent, bound = "")]
+pub struct PartialDLogCommitmentsShamir<C: Ciphersuite>(PartialDLogEqualityCommitments<C>);
 
 /// Individual party's proof share for the Shamir `DLogEquality` proof protocol.
 ///
 /// Wraps the share of the challenge response for Shamir secret sharing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct DLogProofShareShamir(DLogEqualityProofShare);
+#[serde(transparent, bound = "")]
+pub struct DLogProofShareShamir<C: Ciphersuite>(DLogEqualityProofShare<C>);
 
-impl From<ark_babyjubjub::Fr> for DLogShareShamir {
-    fn from(value: ark_babyjubjub::Fr) -> Self {
-        Self(value)
+impl<C: Ciphersuite> DLogShareShamir<C> {
+    /// Wraps a Shamir share of the secret.
+    #[must_use]
+    pub const fn new(share: C::Scalar) -> Self {
+        Self(share)
+    }
+
+    /// Returns the wrapped share.
+    ///
+    /// **Note**: use with care! The share is sensitive data.
+    #[must_use]
+    pub fn into_scalar(self) -> C::Scalar {
+        self.0
     }
 }
 
-impl From<DLogShareShamir> for ark_babyjubjub::Fr {
-    fn from(value: DLogShareShamir) -> Self {
-        value.0
+impl<C: Ciphersuite> CanonicalSerialize for DLogShareShamir<C>
+where
+    C::Scalar: CanonicalSerialize,
+{
+    fn serialize_with_mode<W: Write>(
+        &self,
+        writer: W,
+        compress: Compress,
+    ) -> Result<(), SerializationError> {
+        self.0.serialize_with_mode(writer, compress)
+    }
+
+    fn serialized_size(&self, compress: Compress) -> usize {
+        self.0.serialized_size(compress)
     }
 }
 
-impl DLogSessionShamir {
+impl<C: Ciphersuite> Valid for DLogShareShamir<C>
+where
+    C::Scalar: Valid,
+{
+    fn check(&self) -> Result<(), SerializationError> {
+        self.0.check()
+    }
+}
+
+impl<C: Ciphersuite> CanonicalDeserialize for DLogShareShamir<C>
+where
+    C::Scalar: CanonicalDeserialize,
+{
+    fn deserialize_with_mode<R: Read>(
+        reader: R,
+        compress: Compress,
+        validate: Validate,
+    ) -> Result<Self, SerializationError> {
+        C::Scalar::deserialize_with_mode(reader, compress, validate).map(Self)
+    }
+}
+
+impl<C: Ciphersuite> DLogSessionShamir<C> {
     /// Computes `C=B·x_share` and commitments to two random values `d_share` and `e_share`, which will be the shares of the randomness used in the `DlogEqualityProof`.
     /// The result is meant to be sent to one accumulating party (e.g., the verifier) who combines all the shares of all parties and creates the challenge hash.
     pub fn partial_commitments(
-        b: Affine,
-        DLogShareShamir(x_share): DLogShareShamir,
+        b: C::Element,
+        DLogShareShamir(x_share): DLogShareShamir<C>,
         rng: &mut (impl CryptoRng + Rng),
-    ) -> (Self, PartialDLogCommitmentsShamir) {
+    ) -> (Self, PartialDLogCommitmentsShamir<C>) {
         let (session, comm) = DLogEqualitySession::partial_commitments(b, x_share, rng);
         (Self(session), PartialDLogCommitmentsShamir(comm))
     }
+
+    /// Finalizes a proof share for a given challenge hash and session.
+    /// The session and information therein is consumed to prevent reuse of the randomness.
+    ///
+    /// Each party samples its nonce shares independently: any set of `d + 1` such values is a valid Shamir sharing
+    /// of some random nonce, so no extra round to share the nonce is needed.
+    ///
+    /// Prerequisites:
+    /// * The `lagrange_coefficient` is computed from the same set of contributing parties as in the commitments.
+    /// * The set of contributing parties in `challenge_input` is checked for duplicates, has the correct number of parties and contains the party corresponding to this session.
+    #[must_use]
+    pub fn challenge(
+        self,
+        session_id: Uuid,
+        DLogShareShamir(x_share): DLogShareShamir<C>,
+        public_key: C::Element,
+        DLogCommitmentsShamir(challenge_input): DLogCommitmentsShamir<C>,
+        lagrange_coefficient: C::Scalar,
+    ) -> DLogProofShareShamir<C> {
+        // The challenge is recomputed to ensure it is well-formed.
+        let (e, b) = challenge_input.challenge(session_id, public_key, self.0.blinded_query);
+        let m = C::challenge_to_scalar(&e);
+        DLogProofShareShamir(DLogEqualityProofShare(
+            self.0.d + b * self.0.e + lagrange_coefficient * m * x_share,
+        ))
+    }
 }
 
-impl DLogCommitmentsShamir {
-    /// Create an aggregated commitment object from component affine points and party IDs.
+impl<C: Ciphersuite> DLogCommitmentsShamir<C> {
+    /// Create an aggregated commitment object from component group elements and party IDs.
     #[must_use]
     pub const fn new(
-        c: Affine,
-        d1: Affine,
-        d2: Affine,
-        e1: Affine,
-        e2: Affine,
+        c: C::Element,
+        d1: C::Element,
+        d2: C::Element,
+        e1: C::Element,
+        e2: C::Element,
         parties: Vec<u16>,
     ) -> Self {
         let commitments = DLogEqualityCommitments {
@@ -137,15 +203,20 @@ impl DLogCommitmentsShamir {
     pub fn combine_proofs(
         self,
         session_id: Uuid,
-        proofs: &[DLogProofShareShamir],
-        a: Affine,
-        b: Affine,
-    ) -> DLogEqualityProof {
-        self.0
-            .combine_proofs(session_id, proofs.iter().map(|x| &x.0), a, b)
+        proofs: &[DLogProofShareShamir<C>],
+        public_key: C::Element,
+        blinded_query: C::Element,
+    ) -> DLogEqualityProof<C> {
+        self.0.combine_proofs(
+            session_id,
+            proofs.iter().map(|x| &x.0),
+            public_key,
+            blinded_query,
+        )
     }
+
     /// Returns the combined blinded response C=B*x.
-    pub const fn blinded_response(&self) -> Affine {
+    pub const fn blinded_response(&self) -> C::Element {
         self.0.c
     }
 
@@ -158,7 +229,7 @@ impl DLogCommitmentsShamir {
     /// The call site is expected to enforce these checks.
     #[must_use]
     pub fn combine_commitments(
-        commitments: &[PartialDLogCommitmentsShamir],
+        commitments: &[PartialDLogCommitmentsShamir<C>],
         contributing_parties: Vec<u16>,
     ) -> Self {
         let mut contributing_parties_dedup = contributing_parties.clone();
@@ -174,190 +245,104 @@ impl DLogCommitmentsShamir {
             commitments.len(),
             "Number of commitments must match number of contributing parties"
         );
-        let lagrange = crate::shamir::lagrange_from_coeff(&contributing_parties);
+        let lagrange = crate::shamir::lagrange_from_coeff::<C>(&contributing_parties);
 
-        let c = Projective::msm_unchecked(
-            &commitments.iter().map(|comm| comm.0.c).collect::<Vec<_>>(),
-            &lagrange,
-        );
-        let mut d1 = Projective::zero();
-        let mut d2 = Projective::zero();
-        let mut e1 = Projective::zero();
-        let mut e2 = Projective::zero();
-
-        for PartialDLogCommitmentsShamir(comm) in commitments {
-            d1 += comm.d1;
-            d2 += comm.d2;
-            e1 += comm.e1;
-            e2 += comm.e2;
-        }
-
-        let c = c.into_affine();
-        let d1 = d1.into_affine();
-        let d2 = d2.into_affine();
-        let e1 = e1.into_affine();
-        let e2 = e2.into_affine();
-
-        let commitments = DLogEqualityCommitments {
-            c,
-            d1,
-            d2,
-            e1,
-            e2,
+        let mut combined = DLogEqualityCommitments {
+            c: C::identity(),
+            d1: C::identity(),
+            d2: C::identity(),
+            e1: C::identity(),
+            e2: C::identity(),
             contributing_parties,
         };
+        for (PartialDLogCommitmentsShamir(comm), lagrange) in commitments.iter().zip(lagrange) {
+            combined.c = combined.c + comm.c * lagrange;
+            combined.d1 = combined.d1 + comm.d1;
+            combined.d2 = combined.d2 + comm.d2;
+            combined.e1 = combined.e1 + comm.e1;
+            combined.e2 = combined.e2 + comm.e2;
+        }
 
-        DLogCommitmentsShamir(commitments)
-    }
-}
-
-// The Shamir version uses the same prover implementation as the additive version. The reason is that if each server samples the value k_i individually at random (instead of using the Shamir.rand() subroutine), then for each set of d servers, their k_i represent a valid random Shamir share. Since only d servers are ever required (e.g., we do not have a shared multiplication), we do not need all n random k_i to be on the same polynomial. Thus, we do not require an extra communication round to create shares of a random k.
-
-impl DLogSessionShamir {
-    /// Finalizes a proof share for a given challenge hash and session.
-    /// The session and information therein is consumed to prevent reuse of the randomness.
-    ///
-    /// Prerequisites:
-    /// * The `lagrange_coefficient` is computed from the same set of contributing parties as in the commitments.
-    /// * The set of contributing parties in `challenge_input` is checked for duplicates, has the correct number of parties and contains the party corresponding to this session.
-    #[must_use]
-    pub fn challenge(
-        self,
-        session_id: Uuid,
-        DLogShareShamir(x_share): DLogShareShamir,
-        a: Affine,
-        DLogCommitmentsShamir(challenge_input): DLogCommitmentsShamir,
-        lagrange_coefficient: ScalarField,
-    ) -> DLogProofShareShamir {
-        // Recombine the two-nonce randomness shares into the full randomness used in the challenge.
-        let (r1, r2, b) =
-            super::combine_two_nonce_randomness(super::CombineTwoNonceRandomnessArgs {
-                session_id,
-                public_key: a,
-                oprf_output: challenge_input.c,
-                d1: challenge_input.d1,
-                d2: challenge_input.d2,
-                e1: challenge_input.e1,
-                e2: challenge_input.e2,
-                parties: &challenge_input.contributing_parties,
-            });
-
-        // Recompute the challenge hash to ensure the challenge is well-formed.
-        let d = Affine::generator();
-        let e = crate::dlog_equality::challenge_hash(
-            a,
-            self.0.blinded_query,
-            challenge_input.c,
-            d,
-            r1,
-            r2,
-        );
-
-        // The following modular reduction in convert_base_to_scalar is required in rust to perform the scalar multiplications. Using all 254 bits of the base field in a double/add ladder would apply this reduction implicitly. We show in the docs of convert_base_to_scalar why this does not introduce a bias when applied to a uniform element of the base field.
-        let e_ = crate::dlog_equality::convert_base_to_scalar(e);
-        let share =
-            DLogEqualityProofShare(self.0.d + b * self.0.e + lagrange_coefficient * e_ * x_share);
-        DLogProofShareShamir(share)
+        DLogCommitmentsShamir(combined)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::babyjubjub::BabyJubJub;
     use crate::shamir::{self, evaluate_poly};
-    use ark_ff::UniformRand;
-    use rand::{Rng, seq::IteratorRandom};
+    use rand::seq::IteratorRandom;
 
-    fn share<R: Rng>(
-        secret: ScalarField,
-        num_shares: usize,
+    type Scalar = <BabyJubJub as Ciphersuite>::Scalar;
+
+    fn share(
+        secret: Scalar,
+        num_shares: u16,
         degree: usize,
-        rng: &mut R,
-    ) -> Vec<DLogShareShamir> {
-        let mut shares = Vec::with_capacity(num_shares);
-        let mut coeffs = Vec::with_capacity(degree + 1);
-        coeffs.push(secret);
-        for _ in 0..degree {
-            coeffs.push(ScalarField::rand(rng));
-        }
-        for i in 1..=num_shares {
-            let share = evaluate_poly(&coeffs, ScalarField::from(i as u64));
-            shares.push(DLogShareShamir(share));
-        }
-        shares
+        rng: &mut (impl CryptoRng + Rng),
+    ) -> Vec<DLogShareShamir<BabyJubJub>> {
+        let mut coeffs = vec![secret];
+        coeffs.extend((0..degree).map(|_| BabyJubJub::random_scalar(rng)));
+        (1..=num_shares)
+            .map(|i| DLogShareShamir(evaluate_poly(&coeffs, Scalar::from(i))))
+            .collect()
     }
 
-    fn test_distributed_dlog_equality(num_parties: usize, degree: usize) {
+    fn test_distributed_dlog_equality(num_parties: u16, degree: usize) {
         let mut rng = rand::thread_rng();
 
-        let x = ScalarField::rand(&mut rng);
+        let x = BabyJubJub::random_scalar(&mut rng);
         let x_shares = share(x, num_parties, degree, &mut rng);
+        let public_key = BabyJubJub::generator() * x;
 
-        // Create public keys
-        let public_key = (Affine::generator() * x).into_affine();
-        let public_key_shares = x_shares
-            .iter()
-            .map(|x| Affine::generator() * x.0)
-            .collect::<Vec<_>>();
-        let public_key_ = shamir::test_utils::reconstruct_random_pointshares(
-            &public_key_shares,
-            degree,
-            &mut rng,
-        );
-        assert_eq!(public_key, public_key_);
-
-        // Crete session and choose the used set of parties
+        // Create session and choose the used set of parties
         let session_id = Uuid::new_v4();
-        let b = Affine::rand(&mut rng);
-        let used_parties = (1..=u16::try_from(num_parties).expect("Fits into u16"))
-            .choose_multiple(&mut rng, degree + 1);
+        let b = BabyJubJub::generator() * BabyJubJub::random_scalar(&mut rng);
+        let used_parties = (1..=num_parties).choose_multiple(&mut rng, degree + 1);
 
         // 1) Client requests commitments from all servers
-        let mut sessions = Vec::with_capacity(num_parties);
-        let mut commitments = Vec::with_capacity(num_parties);
-        for x_ in x_shares.iter().cloned() {
-            let (session, comm) = DLogSessionShamir::partial_commitments(b, x_, &mut rng);
-            sessions.push(Some(session));
-            commitments.push(comm);
-        }
+        let (mut sessions, commitments): (Vec<_>, Vec<_>) = x_shares
+            .iter()
+            .map(|x_| {
+                let (session, comm) =
+                    DLogSessionShamir::partial_commitments(b, x_.clone(), &mut rng);
+                (Some(session), comm)
+            })
+            .unzip();
 
-        // 2) Client accumulates commitments and creates challenge
-        // Choose the commitments of the used parties
+        // 2) Client accumulates the commitments of the used parties and creates challenge
         let used_commitments = used_parties
             .iter()
-            .map(|&i| commitments[i as usize - 1].clone())
+            .map(|&i| commitments[usize::from(i) - 1].clone())
             .collect::<Vec<_>>();
-
         let challenge =
             DLogCommitmentsShamir::combine_commitments(&used_commitments, used_parties.clone());
         let c = challenge.blinded_response();
 
-        // 3) Client challenges used servers (not needed, could only challenge used parties)
-        let mut used_proofs = Vec::with_capacity(num_parties);
-
-        for server_idx in &used_parties {
-            // we just use an option here in tests to be able to move out of the vector since the session is consumed
-            let session = sessions[*server_idx as usize - 1]
-                .take()
-                .expect("have not used this session before");
-            let x_ = x_shares[*server_idx as usize - 1].clone();
-            let proof = session.challenge(
-                session_id,
-                x_,
-                public_key,
-                challenge.clone(),
-                shamir::single_lagrange_from_coeff(*server_idx, &used_parties),
-            );
-            used_proofs.push(proof);
-        }
+        // 3) Client challenges used servers
+        let used_proofs = used_parties
+            .iter()
+            .map(|&server_idx| {
+                // The option allows moving the session out of the vector, since it is consumed
+                let session = sessions[usize::from(server_idx) - 1]
+                    .take()
+                    .expect("have not used this session before");
+                session.challenge(
+                    session_id,
+                    x_shares[usize::from(server_idx) - 1].clone(),
+                    public_key,
+                    challenge.clone(),
+                    shamir::single_lagrange_from_coeff::<BabyJubJub>(server_idx, &used_parties),
+                )
+            })
+            .collect::<Vec<_>>();
 
         // 4) Client combines received proof shares
         let proof = challenge.combine_proofs(session_id, &used_proofs, public_key, b);
 
-        // Verify the result and the proof
-        let d = Affine::generator();
         assert_eq!(c, b * x, "Result must be correct");
-        proof.verify(public_key, b, c, d).expect("Can verify proof");
+        proof.verify(public_key, b, c).expect("Can verify proof");
     }
 
     #[test]

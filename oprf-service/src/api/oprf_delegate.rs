@@ -94,7 +94,12 @@ where
     )
     .await
     {
-        Ok((oprf_public_key, epoch, challenge, responses)) => {
+        Ok(oprf_client::DistributedOprfCoreOutput {
+            oprf_public_key,
+            epoch,
+            challenge,
+            responses,
+        }) => {
             tracing::trace!("delegate OPRF request successful");
             metrics::request::inc_delegate_success();
             let response = DelegateOprfResponse {

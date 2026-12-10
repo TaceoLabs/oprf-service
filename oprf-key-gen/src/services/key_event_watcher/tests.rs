@@ -20,7 +20,7 @@ use nodes_common::{
 };
 use oprf_core::ddlog_equality::shamir::DLogShareShamir;
 use oprf_types::{
-    OprfKeyId, ShareEpoch,
+    Curve, OprfKeyId, ShareEpoch,
     chain::{BabyJubJub, OprfKeyRegistry, RevertError, Verifier, Verifier::VerifierErrors},
     crypto::OprfPublicKey,
 };
@@ -127,7 +127,7 @@ impl HandlerFixture {
         epoch: ShareEpoch,
         rng: &mut R,
     ) -> eyre::Result<()> {
-        let share = DLogShareShamir::from(ark_babyjubjub::Fr::rand(rng));
+        let share = DLogShareShamir::<Curve>::new(ark_babyjubjub::Fr::rand(rng));
         let public_key = OprfPublicKey::new(rng.r#gen());
         sqlx::query("INSERT INTO shares (id, share, epoch, public_key) VALUES ($1, $2, $3, $4)")
             .bind(key_id.to_le_bytes())
@@ -140,8 +140,8 @@ impl HandlerFixture {
     }
 }
 
-fn random_share() -> DLogShareShamir {
-    DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>())
+fn random_share() -> DLogShareShamir<Curve> {
+    DLogShareShamir::<Curve>::new(rand::random::<ark_babyjubjub::Fr>())
 }
 
 /// Queue a successful `loadPeerPublicKeysForProducers` `eth_call` response containing

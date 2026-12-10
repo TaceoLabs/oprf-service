@@ -13,7 +13,7 @@ use oprf_core::ddlog_equality::shamir::{
     DLogCommitmentsShamir, DLogProofShareShamir, PartialDLogCommitmentsShamir,
 };
 use oprf_types::{
-    ShareEpoch,
+    Curve, ShareEpoch,
     api::{OprfRequest, OprfResponse},
     crypto::{OprfPublicKey, PartyId},
 };
@@ -28,7 +28,7 @@ use crate::Connector;
 pub struct OprfSessions {
     pub(super) ws: Vec<WebSocketSession>,
     pub(super) party_ids: Vec<PartyId>,
-    pub(super) commitments: Vec<PartialDLogCommitmentsShamir>,
+    pub(super) commitments: Vec<PartialDLogCommitmentsShamir<Curve>>,
     pub(super) oprf_public_keys: Vec<OprfPublicKey>,
     pub(super) epoch: ShareEpoch,
 }
@@ -116,8 +116,8 @@ async fn init_session<Auth: Serialize>(
 #[instrument(level = "trace", skip_all)]
 async fn finish_session(
     mut session: WebSocketSession,
-    req: DLogCommitmentsShamir,
-) -> Result<DLogProofShareShamir, NodeError> {
+    req: DLogCommitmentsShamir<Curve>,
+) -> Result<DLogProofShareShamir<Curve>, NodeError> {
     session.send(req).await?;
     let resp = session.read().await?;
     Ok(resp)
@@ -134,8 +134,8 @@ async fn finish_session(
 #[instrument(level = "debug", skip_all)]
 pub async fn finish_sessions(
     sessions: OprfSessions,
-    req: DLogCommitmentsShamir,
-) -> Result<Vec<DLogProofShareShamir>, NodeError> {
+    req: DLogCommitmentsShamir<Curve>,
+) -> Result<Vec<DLogProofShareShamir<Curve>>, NodeError> {
     futures::future::try_join_all(
         sessions
             .ws
@@ -182,6 +182,10 @@ pub async fn init_sessions<OprfRequestAuth: Clone + Serialize + 'static>(
                     .or_insert_with(|| OprfSessions::with_capacity(epoch, threshold));
                 tracing::debug!("received session for epoch: {epoch}");
                 let service = session.service.clone();
+                if resp.party_id.into_inner() == u16::MAX {
+                    tracing::warn!("{service} sent a Party ID without a share index!");
+                    continue;
+                }
                 if let Err(duplicate_service) = epoch_session.push(session, resp) {
                     tracing::warn!("{duplicate_service} and {service} send same Party ID!");
                     continue;
@@ -241,9 +245,12 @@ mod tests {
     };
     use axum_test::{TestServer, TestServerBuilder};
     use http::Uri;
-    use oprf_core::ddlog_equality::shamir::{DLogSessionShamir, DLogShareShamir};
+    use oprf_core::{
+        ciphersuite::Ciphersuite as _,
+        ddlog_equality::shamir::{DLogSessionShamir, DLogShareShamir},
+    };
     use oprf_types::{
-        ShareEpoch,
+        Curve, ShareEpoch,
         api::{OprfPublicKeyWithEpoch, OprfResponse},
         crypto::{OprfPublicKey, PartyId},
     };
@@ -299,8 +306,8 @@ mod tests {
     fn oprf_response_with_party_id(id: u16) -> OprfResponse {
         OprfResponse {
             commitments: DLogSessionShamir::partial_commitments(
-                rand::random(),
-                DLogShareShamir::from(rand::random::<ark_babyjubjub::Fr>()),
+                Curve::generator() * rand::random::<ark_babyjubjub::Fr>(),
+                DLogShareShamir::<Curve>::new(rand::random::<ark_babyjubjub::Fr>()),
                 &mut rand::thread_rng(),
             )
             .1,

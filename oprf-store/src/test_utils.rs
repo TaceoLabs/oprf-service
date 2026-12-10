@@ -1,7 +1,7 @@
 //! Helpers to seed the database in tests.
 
 use oprf_core::ddlog_equality::shamir::DLogShareShamir;
-use oprf_types::{OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
+use oprf_types::{Curve, OprfKeyId, ShareEpoch, crypto::OprfPublicKey};
 use sqlx::PgExecutor;
 
 use crate::{
@@ -46,7 +46,7 @@ pub async fn insert_share(
     exec: impl PgExecutor<'_>,
     oprf_key_id: OprfKeyId,
     epoch: ShareEpoch,
-    share: &DLogShareShamir,
+    share: &DLogShareShamir<Curve>,
     public_key: &OprfPublicKey,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -74,7 +74,7 @@ pub async fn insert_share_sealed(
     crypto: &StorageCrypto,
     oprf_key_id: OprfKeyId,
     epoch: ShareEpoch,
-    share: &DLogShareShamir,
+    share: &DLogShareShamir<Curve>,
     public_key: &OprfPublicKey,
 ) -> Result<(), StoreError> {
     let row = RowId {
