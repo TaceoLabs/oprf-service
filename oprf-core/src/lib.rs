@@ -11,6 +11,7 @@
 //! - **keygen**: Distributed key generation and secret-sharing utilities.
 //! - **oprf**: Blinded OPRF protocol types and client/server operations.
 //! - **`dlog_equality`**: Chaum-Pedersen proofs for discrete log equality.
+//! - **rfc9497**: The RFC 9497 ciphersuites `ristretto255-SHA512` and `P384-SHA384` (feature `rfc9497`).
 //! - **shamir**: Shamir polynomial secret sharing over finite fields.
 pub mod babyjubjub;
 pub mod ciphersuite;
@@ -18,4 +19,6 @@ pub mod ddlog_equality;
 pub mod dlog_equality;
 pub mod keygen;
 pub mod oprf;
+#[cfg(feature = "rfc9497")]
+pub mod rfc9497;
 pub mod shamir;

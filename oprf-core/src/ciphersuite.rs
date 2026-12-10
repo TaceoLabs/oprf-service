@@ -25,6 +25,7 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     /// Always an element of the prime-order group.
     ///
     /// The protocol code performs no membership checks, so a suite over a curve with a cofactor must make it impossible to obtain a value outside the prime-order subgroup.
+    /// `Debug` must show a canonical form only: internal coordinates depend on the scalars an element was computed from.
     type Element: Copy
         + Eq
         + Debug
