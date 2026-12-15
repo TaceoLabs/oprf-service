@@ -75,24 +75,26 @@ async fn deploy_contract(
         .context("contract deployment failed - no address in receipt")
 }
 
-/// Links a library to bytecode hex string and returns the hex string (no decoding).
+/// Links the library `library_name` to bytecode hex string and returns the hex string (no decoding).
+///
+/// The library is looked up by its name in every source file of the link references: the path of
+/// its source file depends on how the contracts vendor their dependencies.
 ///
 /// Use this when you need to link multiple libraries before decoding.
 fn link_bytecode_hex(
     json: &str,
     bytecode_str: &str,
-    library_path: &str,
+    library_name: &str,
     library_address: Address,
 ) -> eyre::Result<String> {
     let json: serde_json::Value = serde_json::from_str(json)?;
-    let link_refs = &json["bytecode"]["linkReferences"];
-    let (file_path, library_name) = library_path
-        .split_once(':')
-        .context("library_path must be in format 'file:Library'")?;
-
-    let references = link_refs
-        .get(file_path)
-        .and_then(|v| v.get(library_name))
+    let references = json["bytecode"]["linkReferences"]
+        .as_object()
+        .and_then(|files| {
+            files
+                .values()
+                .find_map(|libraries| libraries.get(library_name))
+        })
         .and_then(|v| v.as_array())
         .context("library reference not found")?;
 
@@ -172,7 +174,7 @@ async fn deploy_oprf_key_registry(
     bytecode_str = link_bytecode_hex(
         oprf_key_registry_json,
         &bytecode_str,
-        "lib/babyjubjub-solidity/src/BabyJubJub.sol:BabyJubJub",
+        "BabyJubJub",
         baby_jub_jub_address,
     )?;
 
