@@ -14,10 +14,13 @@ use alloy::{
 };
 use secrecy::ExposeSecret as _;
 
-use crate::config::OprfKeyGenServiceConfig;
+use crate::{config::OprfKeyGenServiceConfig, participants::Participants};
 
 mod api;
 pub mod config;
+mod participants;
+
+pub use participants::ParticipantsError;
 
 /// Starts the OPRF key generation service and returns an `axum::Router` exposing its endpoints.
 ///
@@ -28,10 +31,17 @@ pub mod config;
 ///
 /// # Errors
 /// See [`StartError`].
-pub fn start(config: &OprfKeyGenServiceConfig) -> Result<axum::Router, StartError> {
+pub fn start(config: OprfKeyGenServiceConfig) -> Result<axum::Router, StartError> {
     tracing::info!("init oprf key-gen service..");
-    let wallet_address = wallet_address(config)?;
+    let wallet_address = wallet_address(&config)?;
     tracing::info!("my wallet address: {wallet_address}");
+    let participants = Participants::new(config.peers, wallet_address, config.threshold)?;
+    tracing::info!(
+        "we are {} of {} parties with threshold {}",
+        participants.own_party_id(),
+        participants.num_parties(),
+        participants.threshold()
+    );
     Ok(api::routes(wallet_address))
 }
 
@@ -42,6 +52,10 @@ pub enum StartError {
     /// The configured wallet private key cannot be parsed.
     #[error("invalid wallet private key")]
     InvalidWalletPrivateKey(#[source] LocalSignerError),
+
+    /// The pinned peers cannot be used for the key generation.
+    #[error("invalid pinned peers")]
+    Participants(#[from] ParticipantsError),
 }
 
 fn wallet_address(config: &OprfKeyGenServiceConfig) -> Result<Address, StartError> {
@@ -52,10 +66,13 @@ fn wallet_address(config: &OprfKeyGenServiceConfig) -> Result<Address, StartErro
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU16;
+
     use axum_test::TestServer;
     use secrecy::SecretString;
 
     use super::*;
+    use crate::config::PinnedPeer;
 
     // First account of the default anvil mnemonic.
     const WALLET_PRIVATE_KEY: &str =
@@ -65,16 +82,27 @@ mod tests {
     fn config(wallet_private_key: &str) -> OprfKeyGenServiceConfig {
         OprfKeyGenServiceConfig {
             wallet_private_key: SecretString::from(wallet_private_key),
+            peers: vec![pinned_peer(WALLET_ADDRESS)],
+            threshold: NonZeroU16::MIN,
+        }
+    }
+
+    fn pinned_peer(address: &str) -> PinnedPeer {
+        PinnedPeer {
+            address: address.parse().expect("valid address"),
+            url: "https://key-gen.example".parse().expect("valid url"),
         }
     }
 
     #[tokio::test]
     async fn serves_info_routes() {
-        let router = start(&config(WALLET_PRIVATE_KEY)).expect("valid config");
+        let router = start(config(WALLET_PRIVATE_KEY)).expect("valid config");
         let server = TestServer::new(router);
 
         server.get("/health").await.assert_text("healthy");
-        server.get("/wallet").await.assert_text(WALLET_ADDRESS);
+        let wallet = server.get("/wallet").await;
+        wallet.assert_text(WALLET_ADDRESS);
+        wallet.assert_header("cache-control", "no-cache");
         let version = server.get("/version").await.text();
         assert!(
             version.starts_with("taceo-oprf-key-gen-v2"),
@@ -83,9 +111,23 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_wallet_that_is_not_pinned() {
+        let mut config = config(WALLET_PRIVATE_KEY);
+        config.peers = vec![pinned_peer("0x70997970C51812dc3A010C7d01b50e0d17dc79C8")];
+        let err = start(config).expect_err("own wallet is not pinned");
+        assert!(
+            matches!(
+                err,
+                StartError::Participants(ParticipantsError::OwnWalletNotPinned(_))
+            ),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
     fn rejects_invalid_wallet_private_key_without_echoing_it() {
         let invalid = WALLET_PRIVATE_KEY.replace('a', "g");
-        let err = start(&config(&invalid)).expect_err("invalid key");
+        let err = start(config(&invalid)).expect_err("invalid key");
         assert!(
             matches!(err, StartError::InvalidWalletPrivateKey(_)),
             "unexpected error: {err:?}"
