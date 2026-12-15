@@ -1,0 +1,167 @@
+//! OPRF Key Gen Binary
+//!
+//! This is the main entry point for the OPRF key-gen service.
+//! It initializes tracing, metrics, and starts the service with configuration
+//! from environment variables using the `TACEO_OPRF_KEY_GEN__` prefix.
+
+#[cfg(not(target_env = "msvc"))]
+use tikv_jemallocator::Jemalloc;
+
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static GLOBAL: Jemalloc = Jemalloc;
+
+use std::{net::SocketAddr, process::ExitCode, time::Duration};
+
+use config::Config;
+use eyre::Context;
+use serde::Deserialize;
+use taceo_oprf_key_gen_v2::config::OprfKeyGenServiceConfig;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+
+/// The top-level configuration for the OPRF key-gen binary.
+///
+/// Configured via environment variables using the `TACEO_OPRF_KEY_GEN__` prefix and `__` as separator.
+#[derive(Clone, Debug, Deserialize)]
+struct OprfKeyGenConfig {
+    /// The bind addr of the AXUM server
+    #[serde(default = "default_bind_addr")]
+    bind_addr: SocketAddr,
+
+    /// Max wait time the service waits for its workers during shutdown.
+    #[serde(default = "default_max_wait_shutdown")]
+    #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::required")]
+    max_wait_time_shutdown: Duration,
+
+    /// The OPRF key-gen service config
+    #[serde(rename = "service")]
+    key_gen_config: OprfKeyGenServiceConfig,
+}
+
+fn default_bind_addr() -> SocketAddr {
+    "0.0.0.0:4321".parse().expect("valid SocketAddr")
+}
+
+const fn default_max_wait_shutdown() -> Duration {
+    Duration::from_secs(10)
+}
+
+fn main() -> ExitCode {
+    // try loading config and unsetting vars before we do any potentially multithreaded work;
+    let maybe_config = load_key_gen_config();
+
+    // we panic if we cannot setup tracing + TLS - if that fails we won't see anything anyways on tracing endpoint
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .expect("Can install");
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("Can build Tokio runtime");
+    runtime.block_on(async {
+        let _guard = telemetry_batteries::init().expect("Can initialize tracing");
+
+        let config = match maybe_config {
+            Ok(config) => config,
+            Err(err) => {
+                tracing::error!(%err, "failed to load config");
+                return ExitCode::FAILURE;
+            }
+        };
+        tracing::info!("starting taceo-oprf-key-gen-v2 with config: {config:#?}");
+        match run(config).await {
+            Ok(()) => {
+                tracing::info!("good night");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                tracing::error!(?err, "key-gen did shutdown");
+                tracing::error!("good night anyways");
+                ExitCode::FAILURE
+            }
+        }
+    })
+}
+
+// we are not allowed to build an eyre::Report yet because telemetry-batteries expects to install
+// the color-eyre hook
+fn load_key_gen_config() -> Result<OprfKeyGenConfig, config::ConfigError> {
+    let key_gen_config = Config::builder()
+        .add_source(env_source())
+        .build()?
+        .try_deserialize()?;
+
+    // Unset all env vars with our prefix to prevent leakage to subprocesses.
+    let keys_to_remove: Vec<String> = std::env::vars()
+        .filter_map(|(k, _)| k.starts_with("TACEO_OPRF_KEY_GEN_").then_some(k))
+        .collect();
+    for key in keys_to_remove {
+        // SAFETY: no other threads are running at this point in the startup sequence.
+        unsafe {
+            std::env::remove_var(&key);
+        }
+    }
+
+    Ok(key_gen_config)
+}
+
+fn env_source() -> config::Environment {
+    config::Environment::with_prefix("TACEO_OPRF_KEY_GEN")
+        .separator("__")
+        .try_parsing(true)
+}
+
+async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
+    tracing::info!("{}", nodes_common::version_info!());
+
+    let (cancellation_token, _) =
+        nodes_common::spawn_shutdown_task(nodes_common::default_shutdown_signal());
+
+    let key_gen_router = taceo_oprf_key_gen_v2::start(&config.key_gen_config)
+        .context("while initiating key-gen service")?;
+
+    let server = tokio::spawn(serve(
+        config.bind_addr,
+        key_gen_router,
+        cancellation_token.clone(),
+    ));
+
+    tracing::info!("everything started successfully - now waiting for shutdown...");
+    cancellation_token.cancelled().await;
+
+    await_shutdown(server, config.max_wait_time_shutdown).await
+}
+
+async fn serve(
+    bind_addr: SocketAddr,
+    router: axum::Router,
+    cancellation_token: CancellationToken,
+) -> eyre::Result<()> {
+    // we cancel the token if this task closes for some reason
+    let _drop_guard = cancellation_token.drop_guard_ref();
+    tracing::info!("starting axum server on {bind_addr}");
+    let tcp_listener = tokio::net::TcpListener::bind(bind_addr)
+        .await
+        .context("while binding tcp-listener")?;
+    let axum_result = axum::serve(tcp_listener, router)
+        .with_graceful_shutdown(cancellation_token.clone().cancelled_owned())
+        .await
+        .context("while running axum");
+    tracing::info!("axum server shutdown");
+    axum_result
+}
+
+async fn await_shutdown(
+    server: JoinHandle<eyre::Result<()>>,
+    max_wait_time: Duration,
+) -> eyre::Result<()> {
+    tracing::info!("waiting for shutdown of services (max wait time {max_wait_time:?})..");
+    tokio::time::timeout(max_wait_time, server)
+        .await
+        .context("could not finish shutdown in time")?
+        .context("while joining axum server")??;
+    tracing::info!("successfully finished shutdown in time");
+    Ok(())
+}
