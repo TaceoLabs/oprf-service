@@ -1,4 +1,3 @@
-#![deny(missing_docs)]
 #![allow(
     clippy::exhaustive_structs,
     clippy::missing_errors_doc,

@@ -86,6 +86,9 @@ uuid = { version = "1" }
 webpki-roots = { version = "1.0" }
 zeroize = "1"
 
+[workspace.lints.rust]
+missing_docs = "deny"
+
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 allow_attributes_without_reason = "deny"
