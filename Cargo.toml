@@ -6,6 +6,7 @@ members = [
   "oprf-core",
   "oprf-dev-client",
   "oprf-key-gen",
+  "oprf-key-gen-v2",
   "oprf-service",
   "oprf-store",
   "oprf-test",

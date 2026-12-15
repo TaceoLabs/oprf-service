@@ -7229,6 +7229,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "taceo-oprf-key-gen-v2"
+version = "0.1.0"
+dependencies = [
+ "alloy",
+ "axum",
+ "axum-test",
+ "config",
+ "eyre",
+ "jiff 1.0.3",
+ "rustls",
+ "secrecy",
+ "serde",
+ "taceo-nodes-common",
+ "telemetry-batteries",
+ "tikv-jemallocator",
+ "tokio",
+ "tokio-util",
+ "tower-http 0.7.1",
+ "tracing",
+]
+
+[[package]]
 name = "taceo-oprf-service"
 version = "0.20.0"
 dependencies = [
