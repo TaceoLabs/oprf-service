@@ -1,3 +1,5 @@
+//! Benchmarks of the OPRF protocol and its proofs.
+
 use ark_bn254::Bn254;
 use ark_ff::{AdditiveGroup, UniformRand};
 use ark_groth16::{Groth16, Proof};

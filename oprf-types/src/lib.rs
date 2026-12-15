@@ -1,4 +1,3 @@
-#![deny(missing_docs)]
 #![allow(
     clippy::exhaustive_structs,
     reason = "If we change the structs we would need a breaking change because the API changed anyways"

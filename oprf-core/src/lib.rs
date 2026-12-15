@@ -1,4 +1,3 @@
-#![deny(missing_docs)]
 #![allow(
     clippy::many_single_char_names,
     reason = "implementing an crypto RFC is bound to use single char names"

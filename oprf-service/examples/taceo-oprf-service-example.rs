@@ -1,3 +1,5 @@
+//! Example OPRF node that authenticates requests with the `simple_authenticator`.
+
 use std::{net::SocketAddr, process::ExitCode, sync::Arc, time::Duration};
 
 use config::{Config, Environment};

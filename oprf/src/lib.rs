@@ -1,4 +1,3 @@
-#![deny(missing_docs)]
 //! # TACEO:OPRF Umbrella Crate
 //!
 //! `taceo-oprf` bundles all TACEO:OPRF sub-crates into a single crate

@@ -12,7 +12,6 @@
 //! - `shares` (feature `postgres`): reading rows of the `shares` table.
 //! - `test_utils` (feature `test-utils`): helpers to seed the database in tests.
 //! - `MIGRATOR` (feature `postgres`): the embedded database migrations.
-#![deny(missing_docs)]
 
 pub mod aad;
 mod cipher;

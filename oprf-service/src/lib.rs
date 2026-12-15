@@ -1,4 +1,3 @@
-#![deny(missing_docs)]
 #![allow(
     clippy::cast_precision_loss,
     reason = "we must use f64 due to API limitations for metrics"
