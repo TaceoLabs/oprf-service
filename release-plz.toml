@@ -74,6 +74,12 @@ publish = false
 changelog_update = false
 
 [[package]]
+name = "taceo-oprf-key-gen-v2"
+release = false
+publish = false
+changelog_update = false
+
+[[package]]
 name = "taceo-oprf-key-gen"
 release = true
 publish = false
