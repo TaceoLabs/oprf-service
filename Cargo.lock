@@ -7241,7 +7241,9 @@ dependencies = [
  "rustls",
  "secrecy",
  "serde",
+ "serde_json",
  "taceo-nodes-common",
+ "taceo-oprf-types",
  "telemetry-batteries",
  "thiserror 2.0.21",
  "tikv-jemallocator",
@@ -7249,6 +7251,7 @@ dependencies = [
  "tokio-util",
  "tower-http 0.7.1",
  "tracing",
+ "url",
 ]
 
 [[package]]

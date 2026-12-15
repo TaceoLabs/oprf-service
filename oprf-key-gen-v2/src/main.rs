@@ -119,7 +119,7 @@ async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
     let (cancellation_token, _) =
         nodes_common::spawn_shutdown_task(nodes_common::default_shutdown_signal());
 
-    let key_gen_router = taceo_oprf_key_gen_v2::start(&config.key_gen_config)
+    let key_gen_router = taceo_oprf_key_gen_v2::start(config.key_gen_config)
         .context("while initiating key-gen service")?;
 
     let server = tokio::spawn(serve(
@@ -164,4 +164,55 @@ async fn await_shutdown(
         .context("while joining axum server")??;
     tracing::info!("successfully finished shutdown in time");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    const PEERS: &str = r#"[
+        {"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","url":"https://key-gen0.example"},
+        {"address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","url":"https://key-gen1.example"}
+    ]"#;
+
+    #[test]
+    fn peers_are_parsed_from_one_json_env_var() {
+        let vars = HashMap::from(
+            [
+                ("SERVICE__WALLET_PRIVATE_KEY", "0x01"),
+                ("SERVICE__PEERS", PEERS),
+                ("SERVICE__THRESHOLD", "2"),
+            ]
+            .map(|(key, value)| (format!("TACEO_OPRF_KEY_GEN__{key}"), value.to_owned())),
+        );
+        let config: OprfKeyGenConfig = Config::builder()
+            .add_source(env_source().source(Some(vars)))
+            .build()
+            .expect("can build config")
+            .try_deserialize()
+            .expect("valid config");
+
+        let peers: Vec<_> = config
+            .key_gen_config
+            .peers
+            .iter()
+            .map(|peer| (peer.address.to_string(), peer.url.to_string()))
+            .collect();
+        assert_eq!(
+            peers,
+            [
+                (
+                    "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266".to_owned(),
+                    "https://key-gen0.example/".to_owned()
+                ),
+                (
+                    "0x70997970C51812dc3A010C7d01b50e0d17dc79C8".to_owned(),
+                    "https://key-gen1.example/".to_owned()
+                ),
+            ]
+        );
+        assert_eq!(config.key_gen_config.threshold.get(), 2);
+    }
 }
