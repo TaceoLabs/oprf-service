@@ -22,6 +22,7 @@ rustls = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 telemetry-batteries = { workspace = true, features = ["metrics-statsd"] }
+thiserror.workspace = true
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
 tokio-util = { workspace = true }
 tower-http = { workspace = true, features = ["set-header"] }

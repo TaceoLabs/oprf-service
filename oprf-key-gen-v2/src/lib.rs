@@ -8,8 +8,10 @@
 
 use std::str::FromStr as _;
 
-use alloy::{primitives::Address, signers::local::PrivateKeySigner};
-use eyre::Context as _;
+use alloy::{
+    primitives::Address,
+    signers::local::{LocalSignerError, PrivateKeySigner},
+};
 use secrecy::ExposeSecret as _;
 
 use crate::config::OprfKeyGenServiceConfig;
@@ -25,17 +27,26 @@ pub mod config;
 /// - `/wallet` – returns the public Ethereum wallet address of this node.
 ///
 /// # Errors
-/// Returns an error if the configured wallet private key cannot be parsed.
-pub fn start(config: &OprfKeyGenServiceConfig) -> eyre::Result<axum::Router> {
+/// See [`StartError`].
+pub fn start(config: &OprfKeyGenServiceConfig) -> Result<axum::Router, StartError> {
     tracing::info!("init oprf key-gen service..");
     let wallet_address = wallet_address(config)?;
     tracing::info!("my wallet address: {wallet_address}");
     Ok(api::routes(wallet_address))
 }
 
-fn wallet_address(config: &OprfKeyGenServiceConfig) -> eyre::Result<Address> {
+/// The reasons [`start`] fails.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartError {
+    /// The configured wallet private key cannot be parsed.
+    #[error("invalid wallet private key")]
+    InvalidWalletPrivateKey(#[source] LocalSignerError),
+}
+
+fn wallet_address(config: &OprfKeyGenServiceConfig) -> Result<Address, StartError> {
     let private_key = PrivateKeySigner::from_str(config.wallet_private_key.expose_secret())
-        .context("while loading wallet private key")?;
+        .map_err(StartError::InvalidWalletPrivateKey)?;
     Ok(private_key.address())
 }
 
@@ -75,6 +86,10 @@ mod tests {
     fn rejects_invalid_wallet_private_key_without_echoing_it() {
         let invalid = WALLET_PRIVATE_KEY.replace('a', "g");
         let err = start(&config(&invalid)).expect_err("invalid key");
+        assert!(
+            matches!(err, StartError::InvalidWalletPrivateKey(_)),
+            "unexpected error: {err:?}"
+        );
         assert!(
             !format!("{err:?}").contains(invalid.trim_start_matches("0x")),
             "the error must not contain the key"
