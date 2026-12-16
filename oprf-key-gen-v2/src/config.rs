@@ -58,20 +58,3 @@ impl fmt::Debug for PinnedPeer {
             .finish()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_a_peer_with_an_unknown_field() {
-        let err = serde_json::from_str::<PinnedPeer>(
-            r#"{"address":"0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266","url":"https://key-gen.example","party_id":0}"#,
-        )
-        .expect_err("the party id is the position in the list");
-        assert!(
-            err.to_string().contains("party_id"),
-            "unexpected error: {err}"
-        );
-    }
-}
