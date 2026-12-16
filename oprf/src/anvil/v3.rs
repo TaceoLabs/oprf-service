@@ -1,0 +1,65 @@
+//! Brings a deployed `OprfKeyRegistry` to V3, the registry of the key generation without on-chain
+//! verification.
+//!
+//! The registry is then used through `IOprfKeyRegistryV3` of `taceo-oprf-types`.
+
+use alloy::{
+    primitives::{Address, Bytes},
+    providers::DynProvider,
+    sol_types::SolCall as _,
+};
+use eyre::Context as _;
+
+use super::deploy_contract;
+
+const FIRST_SESSION_ID: u32 = 1;
+
+alloy::sol! {
+    /// The functions of the V3 implementation that an upgrade needs. They are not part of
+    /// `IOprfKeyRegistryV3`.
+    #[sol(rpc)]
+    interface OprfKeyRegistryV3Upgrade {
+        function upgradeToAndCall(address newImplementation, bytes calldata data) external payable;
+        function initializeV3(uint32 firstSessionId) external;
+    }
+}
+
+/// Upgrades the V2 registry behind the proxy `oprf_key_registry` to V3.
+///
+/// V3 has no initializer for a fresh proxy: a new deployment is a V2 deployment that is upgraded.
+/// The provider must sign as the owner of the registry.
+///
+/// # Errors
+/// If the deployment of the V3 implementation or the upgrade transaction fails.
+pub async fn upgrade_oprf_key_registry(
+    provider: DynProvider,
+    oprf_key_registry: Address,
+) -> eyre::Result<()> {
+    let implementation = deploy_contract(provider.clone(), creation_bytecode()?, Bytes::new())
+        .await
+        .context("failed to deploy OprfKeyRegistryV3 implementation")?;
+    let init_data = OprfKeyRegistryV3Upgrade::initializeV3Call {
+        firstSessionId: FIRST_SESSION_ID,
+    }
+    .abi_encode();
+    let receipt = OprfKeyRegistryV3Upgrade::new(oprf_key_registry, provider)
+        .upgradeToAndCall(implementation, Bytes::from(init_data))
+        .send()
+        .await?
+        .get_receipt()
+        .await?;
+    if !receipt.status() {
+        eyre::bail!("failed to upgrade the OprfKeyRegistry to V3");
+    }
+    Ok(())
+}
+
+fn creation_bytecode() -> eyre::Result<Bytes> {
+    include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/contracts/OprfKeyRegistryV3.hex"
+    ))
+    .trim()
+    .parse()
+    .context("while decoding the OprfKeyRegistryV3 bytecode")
+}

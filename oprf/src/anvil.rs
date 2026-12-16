@@ -13,6 +13,8 @@
 //! - [`deploy_oprf_key_registry_25`] – a 3-of-5 committee.
 //!
 //! Additionally provides methods to interact with the deployed contract.
+//!
+//! [`v3`] upgrades such a deployment to `OprfKeyRegistryV3`.
 use alloy::{
     hex,
     primitives::{Address, Bytes, TxKind},
@@ -23,6 +25,8 @@ use alloy::{
 };
 use eyre::{Context as _, ContextCompat as _};
 use oprf_types::OprfKeyId;
+
+pub mod v3;
 
 // Bindings are generated from the V2 implementation; the Rust name stays `OprfKeyRegistry`
 // since V2 is a strict superset of the V1 interface.
