@@ -17,6 +17,7 @@ export-contract-abi:
     jq '{abi, bytecode, deployedBytecode}' out/BabyJubJub.sol/BabyJubJub.json > ../oprf/contracts/BabyJubJub.json
     jq '{abi, bytecode, deployedBytecode}' out/OprfKeyRegistryV2.sol/OprfKeyRegistryV2.json > ../oprf/contracts/OprfKeyRegistryV2.json
     jq '{abi, bytecode, deployedBytecode}' out/ERC1967Proxy.sol/ERC1967Proxy.json > ../oprf/contracts/ERC1967Proxy.json
+    jq -r '.bytecode.object' out/UnreleasedOprfKeyRegistryV3.sol/UnreleasedOprfKeyRegistryV3.json > ../oprf/contracts/OprfKeyRegistryV3.hex
 
 [group('test')]
 rust-tests:
