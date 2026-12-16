@@ -25,6 +25,34 @@ alloy::sol!(
     /// the functions that are called from Rust carry their `NatSpec` and their return types.
     #[sol(rpc)]
     interface IOprfKeyRegistryV3 {
+        /// @notice The state of a session. A session ends exactly once, either registered or aborted.
+        enum SessionStatus {
+            NONE,
+            ACTIVE,
+            REGISTERED,
+            ABORTED
+        }
+
+        /// @notice Whether a session generates a new key or reshares an existing one.
+        enum SessionKind {
+            KEY_GEN,
+            RESHARE
+        }
+
+        /// @notice A key generation or reshare run. Fits one storage slot. A session stays stored after it ends, so its
+        /// status tells the nodes whether it was registered or aborted.
+        /// @param oprfKeyId The OPRF key the session belongs to.
+        /// @param producers Bitmask of the party ids that contribute: bit `i` is set iff party `i` is a producer.
+        /// A key generation sets the bits of all parties. The registry supports at most 64 parties.
+        /// @param kind Key generation or reshare.
+        /// @param status The status of the session.
+        struct Session {
+            uint160 oprfKeyId;
+            uint64 producers;
+            SessionKind kind;
+            SessionStatus status;
+        }
+
         /// @notice A point of the `BabyJubJub` curve in affine coordinates (`BabyJubJub.Affine`).
         struct Affine {
             uint256 x;
@@ -43,6 +71,27 @@ alloy::sol!(
             bytes32 transcriptHash;
         }
 
+        /// @notice Starts a key generation for a new OPRF key id with all parties as producers.
+        /// @param oprfKeyId The OPRF key id. Must be non-zero, unused and not deleted.
+        /// @return sessionId The id of the new session.
+        function initKeyGen(uint160 oprfKeyId) external returns (uint32 sessionId);
+
+        /// @notice Ends an active session without a result by setting it to `ABORTED`. The key id can be started again
+        /// with a new session.
+        /// @param sessionId The active session to abort.
+        function abort(uint32 sessionId) external;
+
+        /// @notice Returns a session, including one that has ended.
+        /// @param sessionId The session id.
+        /// @return The session. Its status is `NONE` for an id that was never used.
+        function getSession(uint32 sessionId) external view returns (Session memory);
+
+        /// @notice Returns all active sessions. Only key-gen admins start sessions and a key has at most one active
+        /// session, so the set stays small.
+        /// @return sessionIds The ids of the active sessions, in no particular order.
+        /// @return sessions The sessions, in the order of `sessionIds`.
+        function getActiveSessions() external view returns (uint32[] memory sessionIds, Session[] memory sessions);
+
         /// @notice The id the next session gets. Session ids are unique across all keys and never reset.
         function nextSessionId() external view returns (uint32);
 
@@ -60,14 +109,10 @@ alloy::sol!(
         function pause() external;
         function unpause() external;
         function paused() external view;
-        function initKeyGen(uint160 oprfKeyId) external;
         function initReshare(uint160 oprfKeyId) external;
         function initReshare(uint160 oprfKeyId, uint64 producers) external;
-        function abort(uint32 sessionId) external;
         function deleteKey(uint160 oprfKeyId) external;
         function finalize(Result calldata result, bytes[] calldata signatures) external;
-        function getSession(uint32 sessionId) external view;
-        function getActiveSessions() external view;
         function getOprfPublicKey(uint160 oprfKeyId) external view;
         function getOprfPublicKeyAndEpoch(uint160 oprfKeyId) external view;
         function deletedKeyCount() external view;
