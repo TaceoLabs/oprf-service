@@ -85,6 +85,10 @@ impl Participants {
         self.peers.len()
     }
 
+    pub(super) fn addresses(&self) -> Vec<Address> {
+        self.peers.iter().map(|peer| peer.address).collect()
+    }
+
     pub(super) const fn threshold(&self) -> NonZeroU16 {
         self.threshold
     }

@@ -1,0 +1,132 @@
+//! The startup check of `taceo-oprf-key-gen-v2` against an `OprfKeyRegistryV3` on anvil.
+
+use std::num::NonZeroU16;
+
+use alloy::{primitives::Address, providers::ext::AnvilApi as _};
+use nodes_common::{test_utils, web3::HttpRpcProviderConfig};
+use oprf_key_gen_v2::{
+    RegistryError, StartError,
+    config::{BlockTag, OprfKeyGenServiceConfig, PinnedPeer},
+};
+use secrecy::SecretString;
+use taceo_oprf::anvil;
+use taceo_oprf_test::setup::{DeploySetup, TestSetup};
+
+// Anvil finalizes the block that is two epochs of 32 slots behind the newest one.
+const BLOCKS_UNTIL_FINALIZED: u64 = 64;
+
+/// A V3 registry that is finalized, so the default block tag reads it.
+async fn v3_setup() -> eyre::Result<TestSetup> {
+    let setup = TestSetup::new(DeploySetup::TwoThree).await?;
+    test_utils::deploy_multicall3(&setup.anvil).await?;
+    anvil::v3::upgrade_oprf_key_registry(setup.provider.clone(), setup.oprf_key_registry).await?;
+    setup
+        .provider
+        .anvil_mine(Some(BLOCKS_UNTIL_FINALIZED), None)
+        .await?;
+    Ok(setup)
+}
+
+/// A configuration of the first peer of `setup`, pinning `peers`.
+fn config(setup: &TestSetup, peers: &[Address], threshold: NonZeroU16) -> OprfKeyGenServiceConfig {
+    let peers = peers
+        .iter()
+        .enumerate()
+        .map(|(party, address)| {
+            let url = format!("https://key-gen{party}.example");
+            PinnedPeer::new(*address, url.parse().expect("valid url"))
+        })
+        .collect();
+    let rpc =
+        HttpRpcProviderConfig::with_default_values([setup.anvil.endpoint()]).expect("valid url");
+    OprfKeyGenServiceConfig::new(
+        SecretString::from(setup.peer_private_keys[0].clone()),
+        peers,
+        threshold,
+        setup.oprf_key_registry,
+        rpc,
+    )
+}
+
+fn registered(setup: &TestSetup) -> Vec<Address> {
+    setup.peer_addresses[..setup.setup.num_peers()].to_vec()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starts_when_the_registry_matches() -> eyre::Result<()> {
+    let setup = v3_setup().await?;
+    let config = config(&setup, &registered(&setup), setup.setup.threshold());
+    let _router = oprf_key_gen_v2::start(config).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refuses_peers_with_swapped_party_ids() -> eyre::Result<()> {
+    let setup = v3_setup().await?;
+    let mut peers = registered(&setup);
+    peers.swap(1, 2);
+    let config = config(&setup, &peers, setup.setup.threshold());
+    let err = oprf_key_gen_v2::start(config)
+        .await
+        .expect_err("party ids differ");
+    assert!(
+        matches!(
+            &err,
+            StartError::Registry(RegistryError::PeersMismatch { pinned, registered })
+                if *pinned == peers && *registered == self::registered(&setup)
+        ),
+        "unexpected error: {err:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refuses_a_different_threshold() -> eyre::Result<()> {
+    let setup = v3_setup().await?;
+    let threshold = NonZeroU16::new(setup.setup.threshold().get() + 1).expect("non-zero");
+    let config = config(&setup, &registered(&setup), threshold);
+    let err = oprf_key_gen_v2::start(config)
+        .await
+        .expect_err("threshold differs");
+    assert!(
+        matches!(
+            err,
+            StartError::Registry(RegistryError::ThresholdMismatch { configured, registered })
+                if configured == threshold && registered == setup.setup.threshold().get()
+        ),
+        "unexpected error: {err:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reads_the_registry_at_the_configured_block() -> eyre::Result<()> {
+    let setup = v3_setup().await?;
+    let former_peers = registered(&setup);
+    let mut swapped_peers = former_peers.clone();
+    swapped_peers.swap(1, 2);
+    anvil::register_oprf_nodes(
+        setup.provider.clone(),
+        setup.oprf_key_registry,
+        swapped_peers,
+    )
+    .await?;
+    let start_behind_newest_block = |offset| {
+        let mut config = config(&setup, &former_peers, setup.setup.threshold());
+        config.block_tag = BlockTag::LatestMinus(offset);
+        oprf_key_gen_v2::start(config)
+    };
+
+    let err = start_behind_newest_block(0)
+        .await
+        .expect_err("the newest block swapped the peers");
+    assert!(
+        matches!(
+            err,
+            StartError::Registry(RegistryError::PeersMismatch { .. })
+        ),
+        "unexpected error: {err:?}"
+    );
+    let _router = start_behind_newest_block(1).await?;
+    Ok(())
+}
