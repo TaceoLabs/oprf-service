@@ -38,7 +38,7 @@ This is a monorepo containing:
 To install the dependencies for the smart contracts run the following command:
 
 ```bash
-cd contracts && forge install
+cd contracts && forge soldeer install
 ```
 
 ## Test & Run

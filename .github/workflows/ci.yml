@@ -39,7 +39,7 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-      - run: cd contracts && forge install && forge build
+      - run: cd contracts && forge soldeer install && forge build
       - name: Rustfmt
         run: cargo fmt --all -- --check
       - name: Clippy
@@ -63,7 +63,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-      - run: cd contracts && forge install && forge build
+      - run: cd contracts && forge soldeer install && forge build
       - name: Unit & Integration Tests
         run: cargo test --workspace --profile ci-dev --all-features
 
@@ -81,7 +81,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-      - run: cd contracts && forge install && forge build
+      - run: cd contracts && forge soldeer install && forge build
       - name: E2E test
         run: bash scripts/run-setup.sh e2e-test
 
@@ -101,7 +101,7 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
       - name: Install sqlx-cli
         run: cargo install sqlx-cli --locked --no-default-features --features postgres
-      - run: cd contracts && forge install && forge build
+      - run: cd contracts && forge soldeer install && forge build
       - name: Backfill Monkey Test
         run: bash scripts/run-backfill-monkey-test.sh
 
@@ -119,7 +119,7 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
       - uses: foundry-rs/foundry-toolchain@dba66c27052e63476d886f22216e119ba7e615bf # v1.9.2
-      - run: cd contracts && forge install && forge build
+      - run: cd contracts && forge soldeer install && forge build
       - name: Storage upgrade test
         run: bash scripts/run-storage-upgrade-test.sh
 
