@@ -114,14 +114,16 @@ fn env_source() -> config::Environment {
 }
 
 async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
+    taceo_oprf_key_gen_v2::metrics::describe_metrics();
     tracing::info!("{}", nodes_common::version_info!());
 
     let (cancellation_token, _) =
         nodes_common::spawn_shutdown_task(nodes_common::default_shutdown_signal());
 
-    let key_gen_router = taceo_oprf_key_gen_v2::start(config.key_gen_config)
-        .await
-        .context("while initiating key-gen service")?;
+    let (key_gen_router, reconcile_task) =
+        taceo_oprf_key_gen_v2::start(config.key_gen_config, cancellation_token.clone())
+            .await
+            .context("while initiating key-gen service")?;
 
     let server = tokio::spawn(serve(
         config.bind_addr,
@@ -132,7 +134,7 @@ async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
     tracing::info!("everything started successfully - now waiting for shutdown...");
     cancellation_token.cancelled().await;
 
-    await_shutdown(server, config.max_wait_time_shutdown).await
+    await_shutdown(server, reconcile_task, config.max_wait_time_shutdown).await
 }
 
 async fn serve(
@@ -156,13 +158,17 @@ async fn serve(
 
 async fn await_shutdown(
     server: JoinHandle<eyre::Result<()>>,
+    reconcile_task: JoinHandle<()>,
     max_wait_time: Duration,
 ) -> eyre::Result<()> {
     tracing::info!("waiting for shutdown of services (max wait time {max_wait_time:?})..");
-    tokio::time::timeout(max_wait_time, server)
-        .await
-        .context("could not finish shutdown in time")?
-        .context("while joining axum server")??;
+    let (server, reconcile_task) = tokio::time::timeout(max_wait_time, async {
+        tokio::join!(server, reconcile_task)
+    })
+    .await
+    .context("could not finish shutdown in time")?;
+    server.context("while joining axum server")??;
+    reconcile_task.context("while joining the reconcile task")?;
     tracing::info!("successfully finished shutdown in time");
     Ok(())
 }
@@ -206,6 +212,15 @@ mod tests {
     fn block_tag_is_parsed_from_its_env_var() {
         let config = parse_config(&[("SERVICE__BLOCK_TAG", "latest-12")]);
         assert_eq!(config.key_gen_config.block_tag, BlockTag::LatestMinus(12));
+    }
+
+    #[test]
+    fn session_poll_interval_is_parsed_from_its_env_var() {
+        let config = parse_config(&[("SERVICE__SESSION_POLL_INTERVAL", "250ms")]);
+        assert_eq!(
+            config.key_gen_config.session_poll_interval,
+            Duration::from_millis(250)
+        );
     }
 
     #[test]
