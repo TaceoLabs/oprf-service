@@ -17,3 +17,6 @@ contracts/lib/
 soljson-latest.js
 *.env
 environments/
+
+# Git worktrees
+worktrees/
