@@ -66,7 +66,7 @@ fn main() -> ExitCode {
         let config = match maybe_config {
             Ok(config) => config,
             Err(err) => {
-                tracing::error!(%err, "failed to load config");
+                tracing::error!(?err, "failed to load config: {err}");
                 return ExitCode::FAILURE;
             }
         };
@@ -77,7 +77,7 @@ fn main() -> ExitCode {
                 ExitCode::SUCCESS
             }
             Err(err) => {
-                tracing::error!(?err, "key-gen did shutdown");
+                tracing::error!(?err, "key-gen did shutdown: {err:#}");
                 tracing::error!("good night anyways");
                 ExitCode::FAILURE
             }
@@ -85,8 +85,6 @@ fn main() -> ExitCode {
     })
 }
 
-// we are not allowed to build an eyre::Report yet because telemetry-batteries expects to install
-// the color-eyre hook
 fn load_key_gen_config() -> Result<OprfKeyGenConfig, config::ConfigError> {
     let key_gen_config = Config::builder()
         .add_source(env_source())
