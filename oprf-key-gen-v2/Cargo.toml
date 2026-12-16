@@ -17,8 +17,8 @@ axum = { workspace = true }
 config = { workspace = true }
 eyre.workspace = true
 jiff = { workspace = true, features = ["serde"] }
-nodes-common = { workspace = true, features = ["api"] }
-oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16" }
+nodes-common = { workspace = true, features = ["api", "web3"] }
+oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["chain"] }
 rustls = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }

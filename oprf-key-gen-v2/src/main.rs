@@ -109,6 +109,8 @@ fn env_source() -> config::Environment {
     config::Environment::with_prefix("TACEO_OPRF_KEY_GEN")
         .separator("__")
         .try_parsing(true)
+        .list_separator(",")
+        .with_list_parse_key("service.rpc.http_urls")
 }
 
 async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
@@ -118,6 +120,7 @@ async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
         nodes_common::spawn_shutdown_task(nodes_common::default_shutdown_signal());
 
     let key_gen_router = taceo_oprf_key_gen_v2::start(config.key_gen_config)
+        .await
         .context("while initiating key-gen service")?;
 
     let server = tokio::spawn(serve(
@@ -168,6 +171,8 @@ async fn await_shutdown(
 mod tests {
     use std::collections::HashMap;
 
+    use taceo_oprf_key_gen_v2::config::BlockTag;
+
     use super::*;
 
     const PEERS: &str = r#"[
@@ -175,22 +180,41 @@ mod tests {
         {"address":"0x70997970C51812dc3A010C7d01b50e0d17dc79C8","url":"https://key-gen1.example"}
     ]"#;
 
-    #[test]
-    fn peers_are_parsed_from_one_json_env_var() {
-        let vars = HashMap::from(
-            [
-                ("SERVICE__WALLET_PRIVATE_KEY", "0x01"),
-                ("SERVICE__PEERS", PEERS),
-                ("SERVICE__THRESHOLD", "2"),
-            ]
-            .map(|(key, value)| (format!("TACEO_OPRF_KEY_GEN__{key}"), value.to_owned())),
-        );
-        let config: OprfKeyGenConfig = Config::builder()
+    const REGISTRY: &str = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+
+    fn parse_config(extra_vars: &[(&str, &str)]) -> OprfKeyGenConfig {
+        let vars: HashMap<String, String> = [
+            ("SERVICE__WALLET_PRIVATE_KEY", "0x01"),
+            ("SERVICE__PEERS", PEERS),
+            ("SERVICE__THRESHOLD", "2"),
+            ("SERVICE__OPRF_KEY_REGISTRY", REGISTRY),
+            ("SERVICE__RPC__HTTP_URLS", "http://localhost:8545"),
+        ]
+        .iter()
+        .chain(extra_vars)
+        .map(|(key, value)| (format!("TACEO_OPRF_KEY_GEN__{key}"), (*value).to_owned()))
+        .collect();
+        Config::builder()
             .add_source(env_source().source(Some(vars)))
             .build()
             .expect("can build config")
             .try_deserialize()
-            .expect("valid config");
+            .expect("valid config")
+    }
+
+    #[test]
+    fn block_tag_is_parsed_from_its_env_var() {
+        let config = parse_config(&[("SERVICE__BLOCK_TAG", "latest-12")]);
+        assert_eq!(config.key_gen_config.block_tag, BlockTag::LatestMinus(12));
+    }
+
+    #[test]
+    fn peers_are_parsed_from_one_json_env_var() {
+        let config = parse_config(&[]);
+        assert_eq!(
+            config.key_gen_config.oprf_key_registry.to_string(),
+            REGISTRY
+        );
 
         let peers: Vec<_> = config
             .key_gen_config
