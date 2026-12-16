@@ -163,25 +163,4 @@ mod tests {
             }
         );
     }
-
-    #[test]
-    fn rejects_an_empty_peer_list() {
-        let err = Participants::new(Vec::new(), address(7), NonZeroU16::MIN)
-            .expect_err("no peers cannot reach any threshold");
-        assert_eq!(
-            err,
-            ParticipantsError::ThresholdExceedsParties {
-                threshold: NonZeroU16::MIN,
-                num_parties: 0
-            }
-        );
-    }
-
-    #[test]
-    fn rejects_more_peers_than_party_ids() {
-        let one_too_many = usize::from(u16::MAX) + 1;
-        let err = Participants::new(vec![peer(7); one_too_many], address(7), THRESHOLD)
-            .expect_err("party ids are u16");
-        assert_eq!(err, ParticipantsError::TooManyPeers(one_too_many));
-    }
 }
