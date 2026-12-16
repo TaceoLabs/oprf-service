@@ -26,6 +26,8 @@ use crate::{
     },
 };
 
+pub mod v3;
+
 sol!(
     #[sol(rpc)]
     library BabyJubJub {
