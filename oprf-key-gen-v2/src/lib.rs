@@ -15,19 +15,30 @@ use alloy::{
 };
 use nodes_common::web3::HttpRpcProviderBuilder;
 use secrecy::ExposeSecret as _;
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
-use crate::{config::OprfKeyGenServiceConfig, participants::Participants};
+use crate::{
+    config::OprfKeyGenServiceConfig, participants::Participants, reconcile::Reconciler,
+    registry::Registry,
+};
 
 mod api;
 pub mod config;
+pub mod metrics;
 mod participants;
+mod reconcile;
 mod registry;
+mod session;
 
 pub use participants::ParticipantsError;
 pub use registry::RegistryError;
 
-/// Checks the configuration against the `OprfKeyRegistry` and returns an `axum::Router` exposing
-/// the endpoints of the service.
+/// Checks the configuration against the `OprfKeyRegistry` and starts to follow its sessions.
+///
+/// Returns an `axum::Router` exposing the endpoints of the service, and the task that follows the
+/// registry. The task ends when `cancellation_token` is cancelled, and cancels the token if it
+/// ends for another reason.
 ///
 /// # Exposed Routes
 /// - `/health` – health endpoint.
@@ -36,7 +47,10 @@ pub use registry::RegistryError;
 ///
 /// # Errors
 /// See [`StartError`].
-pub async fn start(config: OprfKeyGenServiceConfig) -> Result<axum::Router, StartError> {
+pub async fn start(
+    config: OprfKeyGenServiceConfig,
+    cancellation_token: CancellationToken,
+) -> Result<(axum::Router, JoinHandle<()>), StartError> {
     tracing::info!("init oprf key-gen service..");
     let wallet_address = wallet_address(&config)?;
     tracing::info!("my wallet address: {wallet_address}");
@@ -50,19 +64,17 @@ pub async fn start(config: OprfKeyGenServiceConfig) -> Result<axum::Router, Star
     let provider = HttpRpcProviderBuilder::with_config(&config.rpc)
         .build()
         .map_err(StartError::RpcProvider)?;
-    registry::check(
-        &provider,
-        config.oprf_key_registry,
-        config.block_tag,
-        &participants,
-    )
-    .await?;
+    let registry = Registry::new(provider, config.oprf_key_registry, config.block_tag);
+    registry.check(&participants).await?;
     tracing::info!(
         "the registry at {} (read at {}) matches the pinned peers and threshold",
         config.oprf_key_registry,
         config.block_tag
     );
-    Ok(api::routes(wallet_address))
+    let reconciler = Reconciler::new(registry);
+    let reconcile_task =
+        tokio::spawn(reconciler.run(config.session_poll_interval, cancellation_token));
+    Ok((api::routes(wallet_address), reconcile_task))
 }
 
 /// The reasons [`start`] fails.
@@ -125,7 +137,9 @@ mod tests {
     #[tokio::test]
     async fn rejects_invalid_wallet_private_key_without_echoing_it() {
         let invalid = WALLET_PRIVATE_KEY.replace('a', "g");
-        let err = start(config(&invalid)).await.expect_err("invalid key");
+        let err = start(config(&invalid), CancellationToken::new())
+            .await
+            .expect_err("invalid key");
         assert!(
             matches!(err, StartError::InvalidWalletPrivateKey(_)),
             "unexpected error: {err:?}"

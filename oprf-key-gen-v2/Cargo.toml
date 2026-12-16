@@ -17,6 +17,7 @@ axum = { workspace = true }
 config = { workspace = true }
 eyre.workspace = true
 jiff = { workspace = true, features = ["serde"] }
+metrics = { workspace = true }
 nodes-common = { workspace = true, features = ["api", "web3"] }
 oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["chain"] }
 rustls = { workspace = true }
@@ -25,15 +26,17 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 telemetry-batteries = { workspace = true, features = ["metrics-statsd"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["net", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }
 tokio-util = { workspace = true }
 tower-http = { workspace = true, features = ["set-header"] }
 tracing = { workspace = true, features = ["release_max_level_debug"] }
 url = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+alloy = { workspace = true, features = ["node-bindings", "provider-anvil-api"] }
 axum-test = { workspace = true }
-tokio = { workspace = true, features = ["macros"] }
+nodes-common = { workspace = true, features = ["test-utils"] }
+taceo-oprf = { path = "../oprf", features = ["anvil"] }
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = { workspace = true }

@@ -1,6 +1,6 @@
 //! Configuration types for a TACEO:OPRF key-gen instance.
 
-use std::{fmt, num::NonZeroU16, str::FromStr};
+use std::{fmt, num::NonZeroU16, str::FromStr, time::Duration};
 
 use alloy::primitives::Address;
 use nodes_common::web3::HttpRpcProviderConfig;
@@ -37,10 +37,19 @@ pub struct OprfKeyGenServiceConfig {
     /// Defaults to `finalized`.
     #[serde(default)]
     pub block_tag: BlockTag,
+
+    /// How often the sessions of the registry are read. Defaults to 5 seconds.
+    #[serde(default = "default_session_poll_interval")]
+    #[serde(with = "jiff::fmt::serde::unsigned_duration::friendly::compact::required")]
+    pub session_poll_interval: Duration,
+}
+
+const fn default_session_poll_interval() -> Duration {
+    Duration::from_secs(5)
 }
 
 impl OprfKeyGenServiceConfig {
-    /// Creates a configuration that reads the registry at the finalized block.
+    /// Creates a configuration that reads the registry at the finalized block, every 5 seconds.
     #[must_use]
     pub fn new(
         wallet_private_key: SecretString,
@@ -56,6 +65,7 @@ impl OprfKeyGenServiceConfig {
             oprf_key_registry,
             rpc,
             block_tag: BlockTag::default(),
+            session_poll_interval: default_session_poll_interval(),
         }
     }
 }
