@@ -8,8 +8,8 @@ use alloy::{
     providers::{MulticallError, Provider as _},
     transports::TransportError,
 };
-use nodes_common::web3;
-use oprf_types::chain::v3::IOprfKeyRegistryV3;
+use nodes_common::web3::{self, erc165::ERC165};
+use oprf_types::chain::v3::{self, IOprfKeyRegistryV3};
 
 use crate::{config::BlockTag, participants::Participants};
 
@@ -24,6 +24,10 @@ pub enum RegistryError {
     /// The call that reads the registry failed.
     #[error("registry call failed")]
     Call(#[from] MulticallError),
+
+    /// The contract does not report `IOprfKeyRegistryV3` through ERC165.
+    #[error("the registry is not an OprfKeyRegistryV3")]
+    NotV3,
 
     /// The registered peers are not the pinned peers, or not in the same order.
     #[error("the registered peers {registered:?} differ from the pinned peers {pinned:?}")]
@@ -44,25 +48,29 @@ pub enum RegistryError {
     },
 }
 
-/// Fails unless the peers and the threshold of the registry at `block_tag` equal the pinned ones.
+/// Fails unless the registry at `block_tag` is an `OprfKeyRegistryV3` whose peers and threshold
+/// equal the pinned ones.
 pub(super) async fn check(
     provider: &web3::HttpRpcProvider,
     oprf_key_registry: Address,
     block_tag: BlockTag,
     participants: &Participants,
 ) -> Result<(), RegistryError> {
-    // TODO: also require ERC165 support of `IOprfKeyRegistryV3`. A registry that is still V2
-    // answers both calls and passes this check.
     let block = resolve_block(provider, block_tag).await?;
     let registry = IOprfKeyRegistryV3::new(oprf_key_registry, provider.inner());
-    // One `eth_call`, so both values are from the same block even when `block` is a moving tag.
-    let (registered_peers, registered_threshold) = provider
+    let erc165 = ERC165::new(oprf_key_registry, provider.inner());
+    // One `eth_call`, so all values are from the same block even when `block` is a moving tag.
+    let (is_v3, registered_peers, registered_threshold) = provider
         .multicall()
+        .add(erc165.supportsInterface(v3::INTERFACE_ID))
         .add(registry.getPeerAddresses())
         .add(registry.threshold())
         .block(block)
         .aggregate()
         .await?;
+    if !is_v3 {
+        return Err(RegistryError::NotV3);
+    }
     ensure_same_peers(participants, registered_peers)?;
     ensure_same_threshold(participants, registered_threshold)
 }
