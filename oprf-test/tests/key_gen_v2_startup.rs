@@ -18,13 +18,18 @@ const BLOCKS_UNTIL_FINALIZED: u64 = 64;
 /// A V3 registry that is finalized, so the default block tag reads it.
 async fn v3_setup() -> eyre::Result<TestSetup> {
     let setup = TestSetup::new(DeploySetup::TwoThree).await?;
-    test_utils::deploy_multicall3(&setup.anvil).await?;
     anvil::v3::upgrade_oprf_key_registry(setup.provider.clone(), setup.oprf_key_registry).await?;
+    finalize_with_multicall3(&setup).await?;
+    Ok(setup)
+}
+
+async fn finalize_with_multicall3(setup: &TestSetup) -> eyre::Result<()> {
+    test_utils::deploy_multicall3(&setup.anvil).await?;
     setup
         .provider
         .anvil_mine(Some(BLOCKS_UNTIL_FINALIZED), None)
         .await?;
-    Ok(setup)
+    Ok(())
 }
 
 /// A configuration of the first peer of `setup`, pinning `peers`.
@@ -57,6 +62,21 @@ async fn starts_when_the_registry_matches() -> eyre::Result<()> {
     let setup = v3_setup().await?;
     let config = config(&setup, &registered(&setup), setup.setup.threshold());
     let _router = oprf_key_gen_v2::start(config).await?;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refuses_a_registry_that_is_still_v2() -> eyre::Result<()> {
+    let setup = TestSetup::new(DeploySetup::TwoThree).await?;
+    finalize_with_multicall3(&setup).await?;
+    let config = config(&setup, &registered(&setup), setup.setup.threshold());
+    let err = oprf_key_gen_v2::start(config)
+        .await
+        .expect_err("the registry was not upgraded");
+    assert!(
+        matches!(err, StartError::Registry(RegistryError::NotV3)),
+        "unexpected error: {err:?}"
+    );
     Ok(())
 }
 
