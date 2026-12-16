@@ -1,7 +1,7 @@
 //! Brings a deployed `OprfKeyRegistry` to V3, the registry of the key generation without on-chain
-//! verification.
+//! verification, and starts and aborts its sessions.
 //!
-//! The registry is then used through `IOprfKeyRegistryV3` of `taceo-oprf-types`.
+//! The registry is used through `IOprfKeyRegistryV3` of `taceo-oprf-types`.
 
 use alloy::{
     primitives::{Address, Bytes},
@@ -9,6 +9,7 @@ use alloy::{
     sol_types::SolCall as _,
 };
 use eyre::Context as _;
+use oprf_types::{OprfKeyId, chain::v3::IOprfKeyRegistryV3};
 
 use super::deploy_contract;
 
@@ -62,4 +63,51 @@ fn creation_bytecode() -> eyre::Result<Bytes> {
     .trim()
     .parse()
     .context("while decoding the OprfKeyRegistryV3 bytecode")
+}
+
+/// Starts a key generation for `oprf_key_id` and returns the id of its session.
+///
+/// The provider must sign as a key-gen admin of the registry.
+///
+/// # Errors
+/// If the transaction fails.
+pub async fn init_key_gen(
+    provider: DynProvider,
+    oprf_key_registry: Address,
+    oprf_key_id: OprfKeyId,
+) -> eyre::Result<u32> {
+    let registry = IOprfKeyRegistryV3::new(oprf_key_registry, provider);
+    let init_key_gen = registry.initKeyGen(oprf_key_id.into_inner());
+    let session_id = init_key_gen
+        .call()
+        .await
+        .context("while simulating initKeyGen")?;
+    let receipt = init_key_gen.send().await?.get_receipt().await?;
+    if !receipt.status() {
+        eyre::bail!("failed to start the key generation");
+    }
+    Ok(session_id)
+}
+
+/// Aborts the active session `session_id`.
+///
+/// The provider must sign as a key-gen admin of the registry.
+///
+/// # Errors
+/// If the transaction fails.
+pub async fn abort(
+    provider: DynProvider,
+    oprf_key_registry: Address,
+    session_id: u32,
+) -> eyre::Result<()> {
+    let receipt = IOprfKeyRegistryV3::new(oprf_key_registry, provider)
+        .abort(session_id)
+        .send()
+        .await?
+        .get_receipt()
+        .await?;
+    if !receipt.status() {
+        eyre::bail!("failed to abort session {session_id}");
+    }
+    Ok(())
 }
