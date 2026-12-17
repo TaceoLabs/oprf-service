@@ -18,6 +18,23 @@ pub(super) struct Reconciler {
     sessions: FollowedSessions,
 }
 
+/// What the node does for a session after a look at the registry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionAction {
+    /// The session was registered: its pending share becomes the share of the key.
+    Confirm(Session),
+    /// The session was aborted: its state is dropped.
+    Drop(Session),
+    /// The node does not follow the session yet: it takes part in it.
+    Start(Session),
+}
+
+/// The sessions this node takes part in.
+#[derive(Debug, Default)]
+struct FollowedSessions {
+    followed: BTreeMap<SessionId, Session>,
+}
+
 impl Reconciler {
     /// Starts without any session: the first look joins every session that is active by then.
     pub(super) fn new(registry: Registry) -> Self {
@@ -99,23 +116,6 @@ fn report_action(action: SessionAction) {
             tracing::info!("started: would take part in it");
         }
     }
-}
-
-/// What the node does for a session after a look at the registry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SessionAction {
-    /// The session was registered: its pending share becomes the share of the key.
-    Confirm(Session),
-    /// The session was aborted: its state is dropped.
-    Drop(Session),
-    /// The node does not follow the session yet: it takes part in it.
-    Start(Session),
-}
-
-/// The sessions this node takes part in.
-#[derive(Debug, Default)]
-struct FollowedSessions {
-    followed: BTreeMap<SessionId, Session>,
 }
 
 impl FollowedSessions {
