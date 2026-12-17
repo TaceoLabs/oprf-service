@@ -2,6 +2,43 @@
 
 ## [Unreleased]
 
+## [0.17.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-types-v0.16.4...taceo-oprf-types-v0.17.0)
+
+### ⛰️ Features
+
+
+- *(types)* Add the EIP-712 domain of OprfKeyRegistryV3 - ([7f87741](https://github.com/TaceoLabs/oprf-service/commit/7f8774119513e3f6b5065f9d981e1048022c7fd4))
+- *(types)* Add the sessions to IOprfKeyRegistryV3 - ([6b63c84](https://github.com/TaceoLabs/oprf-service/commit/6b63c84595089db55dcdff3760b126d27fbb7abc))
+- *(types)* Derive the ERC165 id of IOprfKeyRegistryV3 - ([7b7b9d9](https://github.com/TaceoLabs/oprf-service/commit/7b7b9d96e1cda2956fabdc5304a0d319be35f517))
+- *(types)* Add the peers and the threshold to IOprfKeyRegistryV3 - ([87bdbe7](https://github.com/TaceoLabs/oprf-service/commit/87bdbe76cc69948b503da6709214f8b62d3f6d25))
+- *(types)* Add the OprfKeyRegistryV3 interface - ([23cccfc](https://github.com/TaceoLabs/oprf-service/commit/23cccfc8b09f5aecda50fb1758bbf23c4bdd8be3))
+- *(types)* [**breaking**] Instantiate the core types with the Curve alias - ([44de433](https://github.com/TaceoLabs/oprf-service/commit/44de43390065fc861616698813cab61d026bc06f))
+
+### 🚜 Refactor
+
+
+- *(types,service)* [**breaking**] Let OprfKeyMaterial hold the validated public key - ([f80a8da](https://github.com/TaceoLabs/oprf-service/commit/f80a8dae7b15bb38b3937cab9d319610175f0604))
+- Move type declarations above impls - ([c559d59](https://github.com/TaceoLabs/oprf-service/commit/c559d593048052dc58b78b5b89abf85a1b0192d2))
+- Deny missing_docs through the workspace lints - ([f4a49f8](https://github.com/TaceoLabs/oprf-service/commit/f4a49f82df293e1f853206184e4821da0e22e777))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### 🧪 Testing
+
+
+- *(types)* Take the API golden values from the core run - ([f7fb5ff](https://github.com/TaceoLabs/oprf-service/commit/f7fb5ffbb27291e5076c7f6475842e3ab38811fd))
+- *(types)* Pin JSON and CBOR encoding of the node API messages - ([860f05d](https://github.com/TaceoLabs/oprf-service/commit/860f05d44667eb3738d8a9fe4c50a08849ac877b))
+
+### ⚙️ Miscellaneous Tasks
+
+
+- *(key-gen-v2)* Wire the crate into lint, release-plz and README - ([0b4834f](https://github.com/TaceoLabs/oprf-service/commit/0b4834f9dea84dc8f013f41fb57585b4860daa7c))
+- Install the contract dependencies with soldeer - ([7ebd096](https://github.com/TaceoLabs/oprf-service/commit/7ebd0966034ca1973a16de92f88d20c46513fb75))
+
+
 ## [0.16.4](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-types-v0.16.3...taceo-oprf-types-v0.16.4)
 
 ### 🚜 Refactor

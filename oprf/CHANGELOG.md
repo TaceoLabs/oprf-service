@@ -2,6 +2,38 @@
 
 ## [Unreleased]
 
+## [0.23.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-v0.22.0...taceo-oprf-v0.23.0)
+
+### ⛰️ Features
+
+
+- *(oprf)* Finalize a V3 session on anvil - ([831dcf1](https://github.com/TaceoLabs/oprf-service/commit/831dcf1216fb4720dd141ddafb31d2c581b31176))
+- *(oprf)* Start and abort V3 sessions on anvil - ([1bf768c](https://github.com/TaceoLabs/oprf-service/commit/1bf768c0c709f8ea0ecf6902bd33eef2b59cb76c))
+- *(oprf)* Upgrade a registry to V3 on anvil - ([dc126ba](https://github.com/TaceoLabs/oprf-service/commit/dc126ba0c644912ea09bb7b678bfae24892d26de))
+
+### 🚜 Refactor
+
+
+- Deny missing_docs through the workspace lints - ([f4a49f8](https://github.com/TaceoLabs/oprf-service/commit/f4a49f82df293e1f853206184e4821da0e22e777))
+
+### 🏗️ Build
+
+
+- *(contracts)* Export the creation bytecode of OprfKeyRegistryV3 - ([c93cab6](https://github.com/TaceoLabs/oprf-service/commit/c93cab629d848cd52c9f7511f46b4dd5545553d9))
+- *(contracts)* [**breaking**] Refresh the exported ABIs after the registry bump - ([e9b2f73](https://github.com/TaceoLabs/oprf-service/commit/e9b2f733e6269c09e27bde7b6c2cc2adb3d8b397))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### ⚙️ Miscellaneous Tasks
+
+
+- *(key-gen-v2)* Wire the crate into lint, release-plz and README - ([0b4834f](https://github.com/TaceoLabs/oprf-service/commit/0b4834f9dea84dc8f013f41fb57585b4860daa7c))
+- Install the contract dependencies with soldeer - ([7ebd096](https://github.com/TaceoLabs/oprf-service/commit/7ebd0966034ca1973a16de92f88d20c46513fb75))
+
+
 ## [0.22.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-v0.21.0...taceo-oprf-v0.22.0)
 
 ### ⛰️ Features
