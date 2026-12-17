@@ -57,6 +57,7 @@ macro_rules! oprf_metrics_key_lib {
 /// This calls the `describe_*` functions from the `metrics` crate to set metadata on the different metrics.
 pub fn describe_metrics() {
     request::describe_metrics();
+    remote_auth::describe_metrics();
     sessions::describe_metrics();
     secrets::describe_metrics();
     #[cfg(feature = "postgres")]
@@ -213,6 +214,79 @@ pub(crate) mod request {
         pub(crate) fn inc_client_version_in_query() {
             metrics::counter!(METRICS_ID_NODE_CLIENT_VERSION_QUERY).increment(1);
         }
+    }
+}
+
+pub(crate) mod remote_auth {
+    use std::time::Duration;
+
+    /// Metrics key for the duration of requests to a remote authenticator, retries included
+    const METRICS_ID_REMOTE_AUTH_DURATION: &str = oprf_metrics_key_lib!("remote_auth.duration");
+    /// Metrics key for counting requests a remote authenticator accepted
+    const METRICS_ID_REMOTE_AUTH_ACCEPTED: &str = oprf_metrics_key_lib!("remote_auth.accepted");
+    /// Metrics key for counting requests a remote authenticator rejected
+    const METRICS_ID_REMOTE_AUTH_REJECTED: &str = oprf_metrics_key_lib!("remote_auth.rejected");
+    /// Metrics key for counting requests a remote authenticator gave no usable answer for
+    const METRICS_ID_REMOTE_AUTH_UNAVAILABLE: &str =
+        oprf_metrics_key_lib!("remote_auth.unavailable");
+    /// Metrics key for counting retries of requests that could not connect
+    const METRICS_ID_REMOTE_AUTH_RETRIES: &str = oprf_metrics_key_lib!("remote_auth.retries");
+
+    pub(super) fn describe_metrics() {
+        metrics::describe_histogram!(
+            METRICS_ID_REMOTE_AUTH_DURATION,
+            metrics::Unit::Milliseconds,
+            "Duration of requests to a remote authenticator, retries included, by module"
+        );
+        metrics::describe_counter!(
+            METRICS_ID_REMOTE_AUTH_ACCEPTED,
+            metrics::Unit::Count,
+            "Number of requests a remote authenticator accepted, by module"
+        );
+        metrics::describe_counter!(
+            METRICS_ID_REMOTE_AUTH_REJECTED,
+            metrics::Unit::Count,
+            "Number of requests a remote authenticator rejected, by module and close code"
+        );
+        metrics::describe_counter!(
+            METRICS_ID_REMOTE_AUTH_UNAVAILABLE,
+            metrics::Unit::Count,
+            "Number of requests a remote authenticator was overloaded for or gave no usable answer for, by module"
+        );
+        metrics::describe_counter!(
+            METRICS_ID_REMOTE_AUTH_RETRIES,
+            metrics::Unit::Count,
+            "Number of retries of requests that could not connect to a remote authenticator, by module"
+        );
+    }
+
+    pub(crate) fn record_duration(module: &str, duration: Duration) {
+        metrics::histogram!(METRICS_ID_REMOTE_AUTH_DURATION, "module" => module.to_owned())
+            .record(duration.as_millis() as f64);
+    }
+
+    pub(crate) fn inc_accepted(module: &str) {
+        metrics::counter!(METRICS_ID_REMOTE_AUTH_ACCEPTED, "module" => module.to_owned())
+            .increment(1);
+    }
+
+    pub(crate) fn inc_rejected(module: &str, code: u16) {
+        metrics::counter!(
+            METRICS_ID_REMOTE_AUTH_REJECTED,
+            "module" => module.to_owned(),
+            "code" => code.to_string()
+        )
+        .increment(1);
+    }
+
+    pub(crate) fn inc_unavailable(module: &str) {
+        metrics::counter!(METRICS_ID_REMOTE_AUTH_UNAVAILABLE, "module" => module.to_owned())
+            .increment(1);
+    }
+
+    pub(crate) fn inc_retries(module: &str) {
+        metrics::counter!(METRICS_ID_REMOTE_AUTH_RETRIES, "module" => module.to_owned())
+            .increment(1);
     }
 }
 

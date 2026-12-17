@@ -7237,6 +7237,7 @@ dependencies = [
  "axum",
  "axum-extra",
  "axum-test",
+ "backon",
  "ciborium",
  "config",
  "eyre",
@@ -7340,6 +7341,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tungstenite",
+ "url",
  "uuid",
 ]
 

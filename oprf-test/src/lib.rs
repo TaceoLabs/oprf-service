@@ -8,6 +8,7 @@ use nodes_common::test_utils::SharedPostgres;
 
 pub mod key_gen_setup;
 pub mod node_setup;
+pub mod remote_authenticator;
 pub mod setup;
 
 pub const TEST_TIMEOUT: Duration = if option_env!("CI").is_some() {

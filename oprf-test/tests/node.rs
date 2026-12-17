@@ -685,9 +685,12 @@ async fn session_timeout_after_init_json() -> eyre::Result<()> {
 /// Tests that a delegate OPRF request against a real 2-of-3 cluster succeeds end to end.
 #[tokio::test]
 async fn delegate_happy_path() -> eyre::Result<()> {
-    let nodes =
-        node_setup::start_nodes_for_delegate(DeploySetup::TwoThree, node_setup::OPRF_KEY_ID.into())
-            .await?;
+    let nodes = node_setup::start_nodes_for_delegate(
+        DeploySetup::TwoThree,
+        node_setup::OPRF_KEY_ID.into(),
+        None,
+    )
+    .await?;
 
     let services = nodes
         .iter()
@@ -733,9 +736,12 @@ async fn delegate_happy_path() -> eyre::Result<()> {
 /// threshold (-> 503).
 #[tokio::test]
 async fn delegate_errors() -> eyre::Result<()> {
-    let mut nodes =
-        node_setup::start_nodes_for_delegate(DeploySetup::TwoThree, node_setup::OPRF_KEY_ID.into())
-            .await?;
+    let mut nodes = node_setup::start_nodes_for_delegate(
+        DeploySetup::TwoThree,
+        node_setup::OPRF_KEY_ID.into(),
+        None,
+    )
+    .await?;
 
     let mut request = node_setup::request(&mut rand::thread_rng());
     request.auth = node_setup::ConfigurableTestRequestAuth(OprfKeyId::from(123_usize));

@@ -23,6 +23,7 @@ ark-ec.workspace = true
 ark-ff.workspace = true
 ark-serialize.workspace = true
 askama = { version = "0.16", optional = true }
+axum.workspace = true
 axum-test = { workspace = true, features = ["ws"] }
 ciborium.workspace = true
 clap = { workspace = true, features = ["derive", "env"], optional = true }
@@ -57,10 +58,10 @@ tokio = { workspace = true, features = [
 ] }
 tokio-util.workspace = true
 tungstenite = { workspace = true }
+url = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v4"] }
 
 [dev-dependencies]
-axum.workspace = true
 reqwest.workspace = true
 ruint = { workspace = true, features = ["rand"] }
 

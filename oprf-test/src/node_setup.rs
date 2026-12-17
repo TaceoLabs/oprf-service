@@ -8,7 +8,7 @@ use ark_ec::{AffineRepr as _, CurveGroup as _};
 use ark_ff::UniformRand as _;
 use async_trait::async_trait;
 use axum_test::{TestServer, TestWebSocket, http};
-use http::{StatusCode, Uri};
+use http::StatusCode;
 use nodes_common::{
     Environment, StartedServices,
     postgres::{CreateSchema, PostgresConfig},
@@ -26,6 +26,7 @@ use taceo_oprf::core::{
 use taceo_oprf::service::{
     OprfServiceBuilder,
     config::OprfNodeServiceConfig,
+    remote_authenticator::{RemoteAuthenticator, RemoteAuthenticatorConfig},
     secret_manager::{
         SecretManager as _,
         postgres::{NodeStorage, PostgresSecretManager, StorageFormat},
@@ -42,6 +43,7 @@ use taceo_oprf::types::{
     service::NodeInformation,
 };
 use tungstenite::protocol::CloseFrame;
+use url::Url;
 use uuid::Uuid;
 
 use crate::TEST_TIMEOUT;
@@ -93,8 +95,11 @@ pub struct TestNodeConfig {
     pub party_id: usize,
     /// `None` binds a random free port.
     pub bind_port: Option<u16>,
-    /// Delegate services of the node. If `None`, requests to `/delegate` will fail.
-    pub services: Option<Vec<Uri>>,
+    /// Base URLs of all nodes, for the delegate routes. If `None`, requests to `/delegate` will fail.
+    pub node_base_urls: Option<Vec<String>>,
+    /// If set, the node also serves the `/remote` module, authenticated by this remote
+    /// authenticator.
+    pub remote_authenticator_url: Option<Url>,
     pub session_lifetime: Duration,
     pub threshold: NonZeroU16,
     /// OPRF key ids the test authenticator accepts; defaults to [`OPRF_KEY_ID`].
@@ -121,7 +126,8 @@ impl Default for TestNodeConfig {
         Self {
             party_id: 0,
             bind_port: None,
-            services: None,
+            node_base_urls: None,
+            remote_authenticator_url: None,
             session_lifetime: Duration::from_secs(10),
             threshold: NonZeroU16::new(2).expect("2 is non-zero"),
             accepted_oprf_key_ids: vec![OprfKeyId::from(OPRF_KEY_ID)],
@@ -179,9 +185,9 @@ impl fmt::Debug for TestNode {
 }
 
 impl TestNode {
-    async fn create_websocket(&self) -> TestWebSocket {
+    pub async fn create_websocket(&self, path: &str) -> TestWebSocket {
         self.server
-            .get_websocket("/api/test/oprf")
+            .get_websocket(path)
             .add_header(
                 taceo_oprf::types::api::OPRF_PROTOCOL_VERSION_HEADER.as_str(),
                 taceo_oprf::client::VERSION,
@@ -196,7 +202,8 @@ impl TestNode {
         let TestNodeConfig {
             party_id,
             bind_port,
-            services,
+            node_base_urls,
+            remote_authenticator_url,
             session_lifetime,
             threshold,
             accepted_oprf_key_ids,
@@ -259,8 +266,9 @@ impl TestNode {
             config.store_ttl = store_ttl;
         }
 
+        let node_base_urls = node_base_urls.unwrap_or_default();
         let started_services = StartedServices::new();
-        let service = OprfServiceBuilder::init(
+        let mut builder = OprfServiceBuilder::init(
             config,
             secret_manager.clone(),
             started_services.clone(),
@@ -274,10 +282,21 @@ impl TestNode {
         .module_with_delegate(
             "/test",
             Arc::new(ConfigurableTestAuthenticator(accepted_oprf_key_ids)),
-            services.unwrap_or_default(), // we dont care about delegate if services is None
+            taceo_oprf::client::to_oprf_uri_many(&node_base_urls, "test")?,
             Connector::Plain,
-        )
-        .build();
+        );
+        if let Some(url) = remote_authenticator_url {
+            builder = builder.module_with_delegate(
+                "/remote",
+                Arc::new(RemoteAuthenticator::new(
+                    "remote",
+                    RemoteAuthenticatorConfig::with_default_values(url),
+                )?),
+                taceo_oprf::client::to_oprf_uri_many(&node_base_urls, "remote")?,
+                Connector::Plain,
+            );
+        }
+        let service = builder.build();
         let server = TestServer::builder()
             .http_transport_with_ip_port(Some(IpAddr::V4(Ipv4Addr::LOCALHOST)), Some(bind_port))
             .build(service);
@@ -369,7 +388,7 @@ impl TestNode {
         oprf_req: OprfRequest<ConfigurableTestRequestAuth>,
         format: WireFormat,
     ) -> TestWebSocket {
-        let mut websocket = self.create_websocket().await;
+        let mut websocket = self.create_websocket("/api/test/oprf").await;
         ws_send(&mut websocket, &oprf_req, format).await;
         websocket
     }
@@ -380,7 +399,7 @@ impl TestNode {
         format: WireFormat,
         should_close_frame: &CloseFrame,
     ) {
-        let mut websocket = self.create_websocket().await;
+        let mut websocket = self.create_websocket("/api/test/oprf").await;
         ws_send(&mut websocket, &oprf_req, format).await;
         let is_message = websocket.receive_message().await;
         assert_close_frame(is_message, should_close_frame);
@@ -463,10 +482,12 @@ fn generate_shamir_shares<R: Rng + CryptoRng>(
 /// `setup.setup`), each holding a consistent Shamir share of the same OPRF key, and each
 /// exposing both the normal `/oprf` websocket route and the `/delegate` HTTP route pointed
 /// at the whole cluster (including itself). Any of the returned nodes can be used to drive
-/// the delegate OPRF flow.
+/// the delegate OPRF flow. With `remote_authenticator_url`, each node also serves the
+/// `/remote` module authenticated by that remote authenticator.
 pub async fn start_nodes_for_delegate(
     setup: DeploySetup,
     key_id: OprfKeyId,
+    remote_authenticator_url: Option<Url>,
 ) -> eyre::Result<Vec<TestNode>> {
     let n = setup.num_peers();
     let threshold = usize::from(u16::from(setup.threshold()));
@@ -477,7 +498,6 @@ pub async fn start_nodes_for_delegate(
         .iter()
         .map(|port| format!("http://127.0.0.1:{port}"))
         .collect();
-    let services = taceo_oprf::client::to_oprf_uri_many(&base_urls, "test")?;
 
     let epoch = ShareEpoch::default();
     let (public_key, shares) = generate_shamir_shares(threshold, n, &mut rand::thread_rng());
@@ -487,7 +507,8 @@ pub async fn start_nodes_for_delegate(
         let node = TestNode::start(TestNodeConfig {
             party_id,
             bind_port: Some(port),
-            services: Some(services.clone()),
+            node_base_urls: Some(base_urls.clone()),
+            remote_authenticator_url: remote_authenticator_url.clone(),
             threshold: setup.threshold(),
             ..TestNodeConfig::default()
         })

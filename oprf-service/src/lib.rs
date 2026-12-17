@@ -14,6 +14,7 @@
 //! Additionally, the `CancellationToken` can be cancelled externally to signal the OPRF service to stop its operations.
 //!
 //! For OPRF modules, implementations must provide their project-specific authentication. For that, this library exposes the [`oprf_types::api::OprfRequestAuthenticator`] trait. A call to `[OprfServiceBuilder::module]` expects an [`OprfRequestAuthService`], which is a dyn object of `OprfRequestAuthenticator`.
+//! Alternatively, a module can delegate authentication to a separate HTTP service with a [`remote_authenticator::RemoteAuthenticator`].
 //!
 //! The general workflow is as follows:
 //! 1) End-users initiate a session at $n$ nodes.
@@ -55,6 +56,7 @@ use tower_http::trace::{MakeSpan, TraceLayer};
 pub(crate) mod api;
 pub mod config;
 pub mod metrics;
+pub mod remote_authenticator;
 pub(crate) mod services;
 
 pub use nodes_common::{Environment, StartedServices};
