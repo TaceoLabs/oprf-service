@@ -23,6 +23,8 @@ mod crypto;
 pub mod data_keys;
 pub mod format;
 pub mod kms;
+#[cfg(feature = "aws-kms")]
+mod recipient;
 #[cfg(feature = "postgres")]
 pub mod retry;
 #[cfg(feature = "postgres")]
