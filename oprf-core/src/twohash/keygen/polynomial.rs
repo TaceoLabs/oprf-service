@@ -6,7 +6,7 @@ use rand::{CryptoRng, Rng};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use zeroize::ZeroizeOnDrop;
 
-use super::commitments::Commitments;
+use super::{commitments::Commitments, proof_of_possession::ProofOfPossession};
 use crate::{ciphersuite::Ciphersuite, ddlog_equality::shamir::DLogShareShamir, shamir};
 
 /// The polynomial `f` of degree `threshold - 1` that a party shares among all parties.
@@ -83,6 +83,18 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
     #[must_use]
     pub fn share_for(&self, party: u16) -> ShareContribution<C> {
         ShareContribution(self.evaluate_for(party))
+    }
+
+    /// Proves knowledge of the constant term, bound to the session with `session_context` and to this party as `sender`.
+    ///
+    /// Only a key generation needs the proof: in a reshare the public key is fixed.
+    pub fn prove_possession(
+        &self,
+        session_context: &[u8; 32],
+        sender: u16,
+        rng: &mut (impl CryptoRng + Rng),
+    ) -> ProofOfPossession<C> {
+        ProofOfPossession::prove(self.coefficients[0], session_context, sender, rng)
     }
 
     fn with_constant_term(
