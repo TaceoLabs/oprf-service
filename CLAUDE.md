@@ -52,18 +52,25 @@ Describe only the current state of the code. Never refer to previous versions or
 
 Leave touched code better than you found it, within the scope of the task. Improvement usually means deletion: remove unused code, obsolete workarounds, unnecessary abstractions, misleading or redundant comments, and tests that provide no real protection. Before deleting, verify there are no callers or external contracts, and preserve or replace required behavior and meaningful regression coverage.
 
-## Stepdown rule
+## File layout: declarations first, then stepdown
 
-Order definitions so files read top to bottom, with callers before callees:
+Put the type declarations of a file (structs, enums, `sol!` types) at the top, before any `impl` block or function. Below them, order `impl` blocks and functions so the file reads top to bottom, with callers before callees:
 
 ```rust
 // BAD
-fn bar() {}
-fn foo() { bar(); }
+struct Foo;
+impl Foo { fn run(&self) { bar(Bar); } }
+struct Bar;
+fn baz() {}
+fn bar(_: Bar) { baz(); }
 
 // GOOD
-fn foo() { bar(); }
-fn bar() {}
+struct Foo;
+struct Bar;
+
+impl Foo { fn run(&self) { bar(Bar); } }
+fn bar(_: Bar) { baz(); }
+fn baz() {}
 ```
 
 # Commits & PRs
