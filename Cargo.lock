@@ -7229,6 +7229,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "taceo-oprf-node"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "config",
+ "eyre",
+ "jiff 1.0.3",
+ "rustls",
+ "serde",
+ "taceo-nodes-common",
+ "taceo-oprf-client",
+ "taceo-oprf-service",
+ "taceo-oprf-types",
+ "telemetry-batteries",
+ "tikv-jemallocator",
+ "tokio",
+ "tracing",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
 name = "taceo-oprf-service"
 version = "0.20.0"
 dependencies = [

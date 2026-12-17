@@ -78,6 +78,7 @@ lint:
     just lint-subcrate oprf-core
     just lint-subcrate oprf-dev-client
     just lint-subcrate oprf-key-gen
+    just lint-subcrate oprf-node
     just lint-subcrate oprf-service
     just lint-subcrate oprf-test
     just lint-subcrate oprf-types

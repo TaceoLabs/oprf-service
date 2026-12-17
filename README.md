@@ -14,6 +14,7 @@ This is a monorepo containing:
 * `oprf-core`: A crate implementing a verifiable OPRF based on the TwoHashDH OPRF construction + a threshold variant of it. The protocol is generic over a `Ciphersuite` (prime-order group and hash functions); BabyJubJub is the suite used by all other crates.
 * `oprf-dev-client`: A crate implementing common dev client functionality.
 * `oprf-key-gen`: A crate implementing a OPRF key generation instance.
+* `oprf-node`: The stock OPRF node binary, whose modules authenticate requests with remote authenticators.
 * `oprf-service`: A crate implementing a service lib for the OPRF service.
 * `oprf-test`: A crate containing the integration tests for the workspace.
 * `oprf-types`: A crate implementing types that are shared between client, service, and the blockchain.

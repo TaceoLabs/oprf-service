@@ -1,0 +1,41 @@
+[package]
+name = "taceo-oprf-node"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "TACEO:OPRF node that authenticates requests with remote authenticators."
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+keywords = ["cryptography", "mpc", "oprf"]
+publish = false
+
+[dependencies]
+axum = { workspace = true }
+config = { workspace = true }
+eyre.workspace = true
+jiff = { workspace = true, features = ["serde"] }
+nodes-common = { workspace = true, features = ["api", "postgres", "serde"] }
+oprf-client = { package = "taceo-oprf-client", path = "../oprf-client", version = "0.10" }
+oprf-service = { package = "taceo-oprf-service", path = "../oprf-service", version = "0.20" }
+oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["service"] }
+rustls = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+telemetry-batteries = { workspace = true, features = ["metrics-statsd"] }
+tokio = { workspace = true, features = [
+  "net",
+  "rt-multi-thread",
+  "signal",
+  "sync",
+  "time",
+  "tokio-macros",
+] }
+tracing = { workspace = true, features = ["release_max_level_debug"] }
+webpki-roots = { workspace = true }
+
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = { workspace = true }
+
+[lints]
+workspace = true
