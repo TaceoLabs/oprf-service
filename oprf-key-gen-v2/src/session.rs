@@ -8,24 +8,6 @@ use oprf_types::OprfKeyId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct SessionId(u32);
 
-impl SessionId {
-    pub(super) const fn into_inner(self) -> u32 {
-        self.0
-    }
-}
-
-impl From<u32> for SessionId {
-    fn from(value: u32) -> Self {
-        Self(value)
-    }
-}
-
-impl fmt::Display for SessionId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Session {
     pub(super) id: SessionId,
@@ -47,4 +29,22 @@ pub(super) enum SessionKind {
 pub(super) enum SessionOutcome {
     Registered,
     Aborted,
+}
+
+impl SessionId {
+    pub(super) const fn into_inner(self) -> u32 {
+        self.0
+    }
+}
+
+impl From<u32> for SessionId {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl fmt::Display for SessionId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
 }

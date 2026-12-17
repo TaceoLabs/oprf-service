@@ -3,21 +3,6 @@
 
 use alloy::primitives::FixedBytes;
 
-/// `type(IOprfKeyRegistryV3).interfaceId`, which the registry reports through ERC165.
-pub const INTERFACE_ID: FixedBytes<4> =
-    erc165_interface_id(IOprfKeyRegistryV3::IOprfKeyRegistryV3Calls::SELECTORS);
-
-// A `while` loop over an index, because iterators and `for` cannot be used in a `const fn`.
-const fn erc165_interface_id(selectors: &[[u8; 4]]) -> FixedBytes<4> {
-    let mut id = 0;
-    let mut index = 0;
-    while index < selectors.len() {
-        id ^= u32::from_be_bytes(selectors[index]);
-        index += 1;
-    }
-    FixedBytes(id.to_be_bytes())
-}
-
 alloy::sol!(
     /// `IOprfKeyRegistryV3.sol` of the registry.
     ///
@@ -124,3 +109,18 @@ alloy::sol!(
         function numPeers() external view;
     }
 );
+
+/// `type(IOprfKeyRegistryV3).interfaceId`, which the registry reports through ERC165.
+pub const INTERFACE_ID: FixedBytes<4> =
+    erc165_interface_id(IOprfKeyRegistryV3::IOprfKeyRegistryV3Calls::SELECTORS);
+
+// A `while` loop over an index, because iterators and `for` cannot be used in a `const fn`.
+const fn erc165_interface_id(selectors: &[[u8; 4]]) -> FixedBytes<4> {
+    let mut id = 0;
+    let mut index = 0;
+    while index < selectors.len() {
+        id ^= u32::from_be_bytes(selectors[index]);
+        index += 1;
+    }
+    FixedBytes(id.to_be_bytes())
+}

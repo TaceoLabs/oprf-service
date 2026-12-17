@@ -44,8 +44,43 @@ pub struct OprfKeyGenServiceConfig {
     pub session_poll_interval: Duration,
 }
 
-const fn default_session_poll_interval() -> Duration {
-    Duration::from_secs(5)
+/// The block the registry is read at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum BlockTag {
+    /// The newest block.
+    Latest,
+    /// The newest block the node considers safe from reorgs.
+    Safe,
+    /// The newest finalized block.
+    #[default]
+    Finalized,
+    /// The block this many blocks behind the newest one.
+    LatestMinus(u64),
+}
+
+/// The reasons a string is not a [`BlockTag`].
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum BlockTagError {
+    /// The string is neither a tag nor `latest-<N>`.
+    #[error("unknown block tag {0:?}, expected latest, safe, finalized or latest-<N>")]
+    Unknown(String),
+}
+
+/// A party of the key generation.
+///
+/// The wallet addresses are the trust root between the key-gen instances. They are pinned in the
+/// configuration and must never be read from the RPC.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct PinnedPeer {
+    /// The wallet address the party signs with.
+    pub address: Address,
+
+    /// The base URL of the party's key-gen instance.
+    pub url: Url,
 }
 
 impl OprfKeyGenServiceConfig {
@@ -70,36 +105,16 @@ impl OprfKeyGenServiceConfig {
     }
 }
 
+const fn default_session_poll_interval() -> Duration {
+    Duration::from_secs(5)
+}
+
 fn peers_from_json<'de, D>(deserializer: D) -> Result<Vec<PinnedPeer>, D::Error>
 where
     D: Deserializer<'de>,
 {
     let json = String::deserialize(deserializer)?;
     serde_json::from_str(&json).map_err(serde::de::Error::custom)
-}
-
-/// The block the registry is read at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum BlockTag {
-    /// The newest block.
-    Latest,
-    /// The newest block the node considers safe from reorgs.
-    Safe,
-    /// The newest finalized block.
-    #[default]
-    Finalized,
-    /// The block this many blocks behind the newest one.
-    LatestMinus(u64),
-}
-
-/// The reasons a string is not a [`BlockTag`].
-#[derive(Debug, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
-pub enum BlockTagError {
-    /// The string is neither a tag nor `latest-<N>`.
-    #[error("unknown block tag {0:?}, expected latest, safe, finalized or latest-<N>")]
-    Unknown(String),
 }
 
 impl FromStr for BlockTag {
@@ -140,21 +155,6 @@ impl<'de> Deserialize<'de> for BlockTag {
             .parse()
             .map_err(serde::de::Error::custom)
     }
-}
-
-/// A party of the key generation.
-///
-/// The wallet addresses are the trust root between the key-gen instances. They are pinned in the
-/// configuration and must never be read from the RPC.
-#[derive(Clone, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[non_exhaustive]
-pub struct PinnedPeer {
-    /// The wallet address the party signs with.
-    pub address: Address,
-
-    /// The base URL of the party's key-gen instance.
-    pub url: Url,
 }
 
 impl PinnedPeer {

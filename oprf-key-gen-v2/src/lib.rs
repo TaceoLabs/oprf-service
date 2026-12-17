@@ -34,6 +34,27 @@ mod session;
 pub use participants::ParticipantsError;
 pub use registry::RegistryError;
 
+/// The reasons [`start`] fails.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StartError {
+    /// The configured wallet private key cannot be parsed.
+    #[error("invalid wallet private key")]
+    InvalidWalletPrivateKey(#[source] LocalSignerError),
+
+    /// The pinned peers cannot be used for the key generation.
+    #[error(transparent)]
+    Participants(#[from] ParticipantsError),
+
+    /// The RPC provider cannot be built.
+    #[error("cannot build the RPC provider")]
+    RpcProvider(#[source] TransportError),
+
+    /// The registry cannot be checked or does not match the pinned configuration.
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+}
+
 /// Checks the configuration against the `OprfKeyRegistry` and starts to follow its sessions.
 ///
 /// Returns an `axum::Router` exposing the endpoints of the service, and the task that follows the
@@ -75,27 +96,6 @@ pub async fn start(
     let reconcile_task =
         tokio::spawn(reconciler.run(config.session_poll_interval, cancellation_token));
     Ok((api::routes(wallet_address), reconcile_task))
-}
-
-/// The reasons [`start`] fails.
-#[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
-pub enum StartError {
-    /// The configured wallet private key cannot be parsed.
-    #[error("invalid wallet private key")]
-    InvalidWalletPrivateKey(#[source] LocalSignerError),
-
-    /// The pinned peers cannot be used for the key generation.
-    #[error(transparent)]
-    Participants(#[from] ParticipantsError),
-
-    /// The RPC provider cannot be built.
-    #[error("cannot build the RPC provider")]
-    RpcProvider(#[source] TransportError),
-
-    /// The registry cannot be checked or does not match the pinned configuration.
-    #[error(transparent)]
-    Registry(#[from] RegistryError),
 }
 
 fn wallet_address(config: &OprfKeyGenServiceConfig) -> Result<Address, StartError> {
