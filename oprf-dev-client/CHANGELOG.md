@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.13.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-dev-client-v0.12.0...taceo-oprf-dev-client-v0.13.0)
+
+### 🚜 Refactor
+
+
+- *(dev-client,test)* [**breaking**] Adapt to the generic core - ([c19e5af](https://github.com/TaceoLabs/oprf-service/commit/c19e5af2ec61e1eefa16cb6b56b9dd659c333f0b))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### ⚙️ Miscellaneous Tasks
+
+
+- *(key-gen-v2)* Wire the crate into lint, release-plz and README - ([0b4834f](https://github.com/TaceoLabs/oprf-service/commit/0b4834f9dea84dc8f013f41fb57585b4860daa7c))
+- Install the contract dependencies with soldeer - ([7ebd096](https://github.com/TaceoLabs/oprf-service/commit/7ebd0966034ca1973a16de92f88d20c46513fb75))
+
+
 ## [0.12.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-dev-client-v0.11.2...taceo-oprf-dev-client-v0.12.0)
 
 ### ⛰️ Features

@@ -19,7 +19,7 @@ eyre.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 metrics = { workspace = true }
 nodes-common = { workspace = true, features = ["api", "web3"] }
-oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["chain"] }
+oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.17", features = ["chain"] }
 rustls = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }

@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-store-v0.2.0...taceo-oprf-store-v0.3.0)
+
+### 🚜 Refactor
+
+
+- *(service,store,key-gen)* [**breaking**] Adapt to the generic core - ([9eafb07](https://github.com/TaceoLabs/oprf-service/commit/9eafb078e42682ec87fdf4cc66065f5684c3838c))
+- Deny missing_docs through the workspace lints - ([f4a49f8](https://github.com/TaceoLabs/oprf-service/commit/f4a49f82df293e1f853206184e4821da0e22e777))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### ⚙️ Miscellaneous Tasks
+
+
+- *(key-gen-v2)* Wire the crate into lint, release-plz and README - ([0b4834f](https://github.com/TaceoLabs/oprf-service/commit/0b4834f9dea84dc8f013f41fb57585b4860daa7c))
+- Install the contract dependencies with soldeer - ([7ebd096](https://github.com/TaceoLabs/oprf-service/commit/7ebd0966034ca1973a16de92f88d20c46513fb75))
+
+
 ## [0.2.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-store-v0.1.0...taceo-oprf-store-v0.2.0)
 
 ### ⛰️ Features

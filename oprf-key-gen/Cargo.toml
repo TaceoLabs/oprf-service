@@ -42,12 +42,12 @@ nodes-common = { workspace = true, features = [
   "serde",
   "web3",
 ] }
-oprf-core = { package = "taceo-oprf-core", path = "../oprf-core", version = "0.6" }
-oprf-store = { package = "taceo-oprf-store", path = "../oprf-store", version = "0.2", features = [
+oprf-core = { package = "taceo-oprf-core", path = "../oprf-core", version = "0.7" }
+oprf-store = { package = "taceo-oprf-store", path = "../oprf-store", version = "0.3", features = [
   "aws-kms",
   "postgres",
 ] }
-oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["chain", "service"] }
+oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.17", features = ["chain", "service"] }
 rand.workspace = true
 rustls = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
@@ -78,7 +78,7 @@ zeroize = { workspace = true, features = ["derive"] }
 alloy = { workspace = true, features = ["node-bindings"] }
 axum-test = { workspace = true, features = ["ws"] }
 nodes-common = { workspace = true, features = ["test-utils", "web3-asserter"] }
-oprf-store = { package = "taceo-oprf-store", path = "../oprf-store", version = "0.2", features = [
+oprf-store = { package = "taceo-oprf-store", path = "../oprf-store", version = "0.3", features = [
   "test-utils",
 ] }
 parking_lot = { workspace = true }
