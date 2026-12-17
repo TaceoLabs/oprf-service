@@ -2,7 +2,10 @@
 
 use std::{collections::HashSet, num::NonZeroU16};
 
-use alloy::primitives::Address;
+use alloy::{
+    primitives::{Address, B256},
+    sol_types::SolValue as _,
+};
 use oprf_types::crypto::PartyId;
 
 use crate::config::PinnedPeer;
@@ -91,6 +94,11 @@ impl Participants {
 
     pub(super) const fn threshold(&self) -> NonZeroU16 {
         self.threshold
+    }
+
+    /// `keccak256(abi.encode(address[]))` of the pinned wallet addresses, ordered by party id.
+    pub(super) fn hash(&self) -> B256 {
+        alloy::primitives::keccak256(self.addresses().abi_encode())
     }
 }
 

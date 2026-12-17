@@ -30,6 +30,7 @@ mod participants;
 mod reconcile;
 mod registry;
 mod session;
+mod session_context;
 
 pub use participants::ParticipantsError;
 pub use registry::RegistryError;
@@ -99,7 +100,7 @@ pub async fn start(
         config.chain_id,
         config.block_tag
     );
-    let reconciler = Reconciler::new(registry);
+    let reconciler = Reconciler::new(registry, participants);
     let reconcile_task =
         tokio::spawn(reconciler.run(config.session_poll_interval, cancellation_token));
     Ok((api::routes(wallet_address), reconcile_task))
