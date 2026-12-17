@@ -25,6 +25,8 @@ use crate::{
     crypto::{OprfPublicKey, PartyId},
 };
 
+pub mod remote_authenticator;
+
 /// Maximum byte length allowed for a WebSocket close frame message, per the RFC.
 pub const CLOSE_FRAME_MAX_LENGTH: usize = 123;
 
@@ -63,7 +65,7 @@ pub static OPRF_PROTOCOL_VERSION_HEADER: HeaderName =
 /// Error codes are split into two ranges:
 /// - **4001–4499**: Service-level errors, defined and reserved by the OPRF service.
 /// - **4500–4999**: Authentication errors, defined by the [`OprfRequestAuthenticator`],
-///   Implementations **must** use codes in this range or valid RFC 6455 codes when constructing an [`OprfRequestAuthenticatorError`].
+///   Implementations **must** use codes in this range, [`oprf_error_codes::AUTH_FAILED`] or valid RFC 6455 codes when constructing an [`OprfRequestAuthenticatorError`].
 pub mod oprf_error_codes {
     /// An opened session exceeds its life time.
     ///
@@ -87,6 +89,9 @@ pub mod oprf_error_codes {
     pub const DUPLICATE_COEFFICIENT: u16 = 4009;
     /// Requested deleted OPRF-key ID
     pub const DELETED_OPRF_KEY_ID: u16 = 4010;
+    /// The authenticator rejected the request without a code of its own, e.g. a remote
+    /// authenticator answered with a 4xx status but no valid rejection.
+    pub const AUTH_FAILED: u16 = 4011;
 }
 
 /// A typed classification of an OPRF WebSocket close code.
@@ -117,7 +122,8 @@ pub enum OprfErrorKind {
     DuplicateCoefficient,
     /// The requested OPRF key id is deleted. Corresponds to [`oprf_error_codes::DELETED_OPRF_KEY_ID`].
     DeletedOprfKeyId,
-    /// Authentication failed. Close code was in the 4500–4999 range defined by the [`OprfRequestAuthenticator`].
+    /// Authentication failed. Close code was in the 4500–4999 range defined by the [`OprfRequestAuthenticator`],
+    /// or [`oprf_error_codes::AUTH_FAILED`].
     Auth,
     /// Away code as specified in RFC 6455 (1001)
     Away,
@@ -140,7 +146,8 @@ pub enum OprfErrorKind {
 }
 
 impl OprfErrorKind {
-    /// Returns `true` if this error originated from the [`OprfRequestAuthenticator`] (code 4500–4999).
+    /// Returns `true` if this error originated from the [`OprfRequestAuthenticator`] (code
+    /// 4500–4999 or [`oprf_error_codes::AUTH_FAILED`]).
     #[must_use]
     pub fn is_auth(&self) -> bool {
         *self == OprfErrorKind::Auth
@@ -191,7 +198,7 @@ impl From<u16> for OprfErrorKind {
             oprf_error_codes::UNSORTED_CONTRIBUTING_PARTIES => Self::UnsortedContributingParties,
             oprf_error_codes::DUPLICATE_COEFFICIENT => Self::DuplicateCoefficient,
             oprf_error_codes::DELETED_OPRF_KEY_ID => Self::DeletedOprfKeyId,
-            4500..=4999 => Self::Auth,
+            oprf_error_codes::AUTH_FAILED | 4500..=4999 => Self::Auth,
             1001 => Self::Away,
             1002 => Self::Protocol,
             1003 => Self::Unsupported,
@@ -402,8 +409,9 @@ impl OprfRequestAuthenticatorError {
     pub fn with_message(code: u16, message: CloseFrameMessage) -> Self {
         debug_assert!(
             (4500..=4999).contains(&code)
+                || code == oprf_error_codes::AUTH_FAILED
                 || matches!(code, 1001..=1003 | 1007..=1009 | 1011 | 1013),
-            "Auth error code must be in 4500–4999 or a valid RFC 6455 close code, got {code}"
+            "Auth error code must be in 4500–4999, AUTH_FAILED or a valid RFC 6455 close code, got {code}"
         );
         Self { code, message }
     }
@@ -482,7 +490,11 @@ mod tests {
     }
 
     #[test]
-    fn oprf_error_kind_from_auth_range() {
+    fn oprf_error_kind_from_auth_codes() {
+        assert_eq!(
+            OprfErrorKind::from(oprf_error_codes::AUTH_FAILED),
+            OprfErrorKind::Auth
+        );
         assert_eq!(OprfErrorKind::from(4500), OprfErrorKind::Auth);
         assert_eq!(OprfErrorKind::from(4750), OprfErrorKind::Auth);
         assert_eq!(OprfErrorKind::from(4999), OprfErrorKind::Auth);
@@ -491,7 +503,7 @@ mod tests {
     #[test]
     fn oprf_error_kind_from_unknown_codes() {
         // Gap between service codes and auth range
-        assert_eq!(OprfErrorKind::from(4011), OprfErrorKind::Unknown);
+        assert_eq!(OprfErrorKind::from(4012), OprfErrorKind::Unknown);
         assert_eq!(OprfErrorKind::from(4499), OprfErrorKind::Unknown);
         // RFC 6455 codes not explicitly mapped
         assert_eq!(OprfErrorKind::from(1000), OprfErrorKind::Unknown);
