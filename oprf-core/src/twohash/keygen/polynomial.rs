@@ -32,7 +32,7 @@ pub struct ShareContribution<C: Ciphersuite>(
         serialize_with = "C::serialize_scalar",
         deserialize_with = "C::deserialize_scalar"
     )]
-    C::Scalar,
+    pub(super) C::Scalar,
 );
 
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]
