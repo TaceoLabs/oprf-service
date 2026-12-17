@@ -8,13 +8,16 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     metrics,
+    participants::Participants,
     registry::{Registry, RegistryError},
     session::{Session, SessionId, SessionOutcome},
+    session_context::SessionContext,
 };
 
 /// Follows the sessions of the registry, one look at a time.
 pub(super) struct Reconciler {
     registry: Registry,
+    participants: Participants,
     sessions: FollowedSessions,
 }
 
@@ -37,10 +40,11 @@ struct FollowedSessions {
 
 impl Reconciler {
     /// Starts without any session: the first look joins every session that is active by then.
-    pub(super) fn new(registry: Registry) -> Self {
+    pub(super) fn new(registry: Registry, participants: Participants) -> Self {
         metrics::sessions::reset_followed();
         Self {
             registry,
+            participants,
             sessions: FollowedSessions::default(),
         }
     }
@@ -69,7 +73,9 @@ impl Reconciler {
             match self.reconcile().await {
                 Ok(actions) => {
                     metrics::reconcile::inc_ok();
-                    actions.into_iter().for_each(report_action);
+                    for action in actions {
+                        self.report(action);
+                    }
                 }
                 Err(err) => {
                     metrics::reconcile::inc_failed();
@@ -89,32 +95,43 @@ impl Reconciler {
         let outcomes = self.registry.session_outcomes(block, &finished).await?;
         Ok(self.sessions.update(&active, &outcomes))
     }
-}
 
-fn report_action(action: SessionAction) {
-    let (SessionAction::Confirm(session)
-    | SessionAction::Drop(session)
-    | SessionAction::Start(session)) = action;
-    let _span = tracing::info_span!(
-        "session",
-        id = %session.id,
-        oprf_key_id = %session.oprf_key_id,
-        kind = ?session.kind
-    )
-    .entered();
-    match action {
-        SessionAction::Confirm(_) => {
-            metrics::sessions::registered();
-            tracing::info!("registered: would confirm the pending share");
+    fn report(&self, action: SessionAction) {
+        let (SessionAction::Confirm(session)
+        | SessionAction::Drop(session)
+        | SessionAction::Start(session)) = action;
+        let _span = tracing::info_span!(
+            "session",
+            id = %session.id,
+            oprf_key_id = %session.oprf_key_id,
+            kind = ?session.kind,
+            producers = %format_args!("{:#b}", session.producers)
+        )
+        .entered();
+        match action {
+            SessionAction::Confirm(_) => {
+                metrics::sessions::registered();
+                tracing::info!("registered: would confirm the pending share");
+            }
+            SessionAction::Drop(_) => {
+                metrics::sessions::aborted();
+                tracing::info!("aborted: would drop the session state");
+            }
+            SessionAction::Start(_) => {
+                metrics::sessions::started();
+                let session_context = self.session_context(&session);
+                tracing::info!(%session_context, "started: would take part in it");
+            }
         }
-        SessionAction::Drop(_) => {
-            metrics::sessions::aborted();
-            tracing::info!("aborted: would drop the session state");
-        }
-        SessionAction::Start(_) => {
-            metrics::sessions::started();
-            tracing::info!("started: would take part in it");
-        }
+    }
+
+    fn session_context(&self, session: &Session) -> SessionContext {
+        SessionContext::new(
+            self.registry.chain_id(),
+            self.registry.address(),
+            &self.participants,
+            session,
+        )
     }
 }
 
@@ -174,25 +191,34 @@ fn is_among(id: SessionId, sessions: &[Session]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU16;
+
     use alloy::{
         network::EthereumWallet,
         node_bindings::{Anvil, AnvilInstance},
-        primitives::{Address, U160, U256},
+        primitives::{Address, B256, U160, U256},
         providers::{DynProvider, Provider as _, ProviderBuilder, ext::AnvilApi as _},
         signers::local::PrivateKeySigner,
     };
     use nodes_common::web3::{HttpRpcProviderBuilder, HttpRpcProviderConfig};
-    use oprf_types::OprfKeyId;
+    use oprf_types::{OprfKeyId, chain::v3::IOprfKeyRegistryV3};
     use taceo_oprf::anvil;
 
     use super::*;
-    use crate::{config::BlockTag, session::SessionKind};
+    use crate::{
+        config::{BlockTag, PinnedPeer},
+        session::SessionKind,
+    };
+
+    const ALL_OF_THREE_PARTIES: u64 = 0b111;
+    const THRESHOLD: NonZeroU16 = NonZeroU16::new(2).expect("non-zero");
 
     fn key_gen(id: u32) -> Session {
         Session {
             id: SessionId::from(id),
             oprf_key_id: OprfKeyId::new(U160::from(id)),
             kind: SessionKind::KeyGen,
+            producers: ALL_OF_THREE_PARTIES,
         }
     }
 
@@ -200,7 +226,8 @@ mod tests {
         Session {
             id: SessionId::from(id),
             oprf_key_id,
-            kind: SessionKind::Reshare { producers: 0b011 },
+            kind: SessionKind::Reshare,
+            producers: 0b011,
         }
     }
 
@@ -301,7 +328,16 @@ mod tests {
             let rpc = HttpRpcProviderConfig::with_default_values([self.anvil.endpoint()])?;
             let provider = HttpRpcProviderBuilder::with_config(&rpc).build()?;
             let registry = Registry::new(provider, self.registry, self.anvil.chain_id(), block_tag);
-            Ok(Reconciler::new(registry))
+            Ok(Reconciler::new(registry, self.participants()?))
+        }
+
+        fn participants(&self) -> eyre::Result<Participants> {
+            let addresses = &self.anvil.addresses()[1..=3];
+            let peers = addresses
+                .iter()
+                .map(|address| PinnedPeer::new(*address, self.anvil.endpoint_url()))
+                .collect();
+            Ok(Participants::new(peers, addresses[0], THRESHOLD)?)
         }
 
         async fn init_key_gen(&self, oprf_key_id: u32) -> eyre::Result<Session> {
@@ -312,11 +348,31 @@ mod tests {
                 id: SessionId::from(id),
                 oprf_key_id,
                 kind: SessionKind::KeyGen,
+                producers: ALL_OF_THREE_PARTIES,
             })
         }
 
         async fn abort(&self, session: Session) -> eyre::Result<()> {
             anvil::v3::abort(self.admin.clone(), self.registry, session.id.into_inner()).await
+        }
+
+        /// Registers `session` with a result that all three peers signed.
+        async fn finalize(&self, session: Session) -> eyre::Result<()> {
+            let result = IOprfKeyRegistryV3::Result {
+                sessionId: session.id.into_inner(),
+                oprfKeyId: session.oprf_key_id.into_inner(),
+                oprfPublicKey: IOprfKeyRegistryV3::Affine {
+                    x: U256::from(1),
+                    y: U256::from(2),
+                },
+                transcriptHash: B256::ZERO,
+            };
+            let peers: Vec<_> = self.anvil.keys()[1..=3]
+                .iter()
+                .cloned()
+                .map(PrivateKeySigner::from)
+                .collect();
+            anvil::v3::finalize(self.admin.clone(), self.registry, result, &peers).await
         }
     }
 
@@ -364,6 +420,22 @@ mod tests {
         );
         assert_eq!(reconciler.reconcile().await?, []);
         assert_eq!(reconciler.sessions.finished(&[]), [running.id]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn confirms_a_session_that_all_peers_signed() -> eyre::Result<()> {
+        let chain = Chain::start().await?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest)?;
+        let session = chain.init_key_gen(1).await?;
+        reconciler.reconcile().await?;
+
+        chain.finalize(session).await?;
+        assert_eq!(
+            reconciler.reconcile().await?,
+            [SessionAction::Confirm(session)]
+        );
+        assert_eq!(reconciler.reconcile().await?, []);
         Ok(())
     }
 

@@ -13,15 +13,15 @@ pub(super) struct Session {
     pub(super) id: SessionId,
     pub(super) oprf_key_id: OprfKeyId,
     pub(super) kind: SessionKind,
+    /// Bitmask of the producing party ids, as the registry stores it: bit `i` is set iff party
+    /// `i` is a producer. A key generation has the bits of all parties set.
+    pub(super) producers: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SessionKind {
     KeyGen,
-    Reshare {
-        /// Bitmask of the producing party ids: bit `i` is set iff party `i` is a producer.
-        producers: u64,
-    },
+    Reshare,
 }
 
 /// The outcome of a finished session. The registry decides it, never the node.

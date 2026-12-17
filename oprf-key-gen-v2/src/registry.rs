@@ -113,6 +113,14 @@ impl Registry {
         }
     }
 
+    pub(super) const fn chain_id(&self) -> ChainId {
+        self.chain_id
+    }
+
+    pub(super) const fn address(&self) -> Address {
+        *self.contract.address()
+    }
+
     /// Fails unless the RPC serves the pinned chain and the registry is an `OprfKeyRegistryV3`
     /// whose peers and threshold equal the pinned ones.
     pub(super) async fn check(&self, participants: &Participants) -> Result<(), RegistryError> {
@@ -138,7 +146,7 @@ impl Registry {
 
     async fn ensure_pinned_setup(&self, participants: &Participants) -> Result<(), RegistryError> {
         let block = self.block_number().await?;
-        let erc165 = ERC165::new(*self.contract.address(), self.provider.inner());
+        let erc165 = ERC165::new(self.address(), self.provider.inner());
         let (is_v3, registered_peers, registered_threshold) = self
             .provider
             .multicall()
@@ -260,9 +268,7 @@ const fn ensure_same_threshold(
 fn parse_session(id: u32, session: &IOprfKeyRegistryV3::Session) -> Result<Session, RegistryError> {
     let kind = match session.kind {
         IOprfKeyRegistryV3::SessionKind::KEY_GEN => SessionKind::KeyGen,
-        IOprfKeyRegistryV3::SessionKind::RESHARE => SessionKind::Reshare {
-            producers: session.producers,
-        },
+        IOprfKeyRegistryV3::SessionKind::RESHARE => SessionKind::Reshare,
         IOprfKeyRegistryV3::SessionKind::__Invalid => {
             return Err(RegistryError::UnknownSessionVariant(id));
         }
@@ -271,6 +277,7 @@ fn parse_session(id: u32, session: &IOprfKeyRegistryV3::Session) -> Result<Sessi
         id: SessionId::from(id),
         oprf_key_id: OprfKeyId::new(session.oprfKeyId),
         kind,
+        producers: session.producers,
     })
 }
 
@@ -323,6 +330,7 @@ mod tests {
                 id: SessionId::from(SESSION_ID),
                 oprf_key_id: OprfKeyId::new(U160::from(42)),
                 kind: SessionKind::KeyGen,
+                producers: 0b111,
             }
         );
     }
@@ -331,7 +339,8 @@ mod tests {
     fn parses_a_reshare_with_its_producers() {
         let session = registry_session(IOprfKeyRegistryV3::SessionKind::RESHARE, 0b101);
         let parsed = parse_session(SESSION_ID, &session).expect("valid session");
-        assert_eq!(parsed.kind, SessionKind::Reshare { producers: 0b101 });
+        assert_eq!(parsed.kind, SessionKind::Reshare);
+        assert_eq!(parsed.producers, 0b101);
     }
 
     #[test]
