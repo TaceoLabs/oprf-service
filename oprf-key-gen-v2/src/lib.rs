@@ -83,13 +83,20 @@ pub async fn start(
         participants.threshold()
     );
     let provider = HttpRpcProviderBuilder::with_config(&config.rpc)
+        .chain_id(config.chain_id)
         .build()
         .map_err(StartError::RpcProvider)?;
-    let registry = Registry::new(provider, config.oprf_key_registry, config.block_tag);
+    let registry = Registry::new(
+        provider,
+        config.oprf_key_registry,
+        config.chain_id,
+        config.block_tag,
+    );
     registry.check(&participants).await?;
     tracing::info!(
-        "the registry at {} (read at {}) matches the pinned peers and threshold",
+        "the registry at {} on chain {} (read at {}) matches the pinned peers and threshold",
         config.oprf_key_registry,
+        config.chain_id,
         config.block_tag
     );
     let reconciler = Reconciler::new(registry);
@@ -130,6 +137,7 @@ mod tests {
             vec![own_peer],
             NonZeroU16::MIN,
             Address::ZERO,
+            1,
             HttpRpcProviderConfig::with_default_values(["http://localhost:1"]).expect("valid url"),
         )
     }

@@ -300,7 +300,7 @@ mod tests {
         fn reconciler(&self, block_tag: BlockTag) -> eyre::Result<Reconciler> {
             let rpc = HttpRpcProviderConfig::with_default_values([self.anvil.endpoint()])?;
             let provider = HttpRpcProviderBuilder::with_config(&rpc).build()?;
-            let registry = Registry::new(provider, self.registry, block_tag);
+            let registry = Registry::new(provider, self.registry, self.anvil.chain_id(), block_tag);
             Ok(Reconciler::new(registry))
         }
 

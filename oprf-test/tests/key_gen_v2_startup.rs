@@ -50,6 +50,7 @@ fn config(setup: &TestSetup, peers: &[Address], threshold: NonZeroU16) -> OprfKe
         peers,
         threshold,
         setup.oprf_key_registry,
+        setup.anvil.chain_id(),
         rpc,
     )
 }
@@ -76,6 +77,26 @@ async fn stops_following_the_registry_when_cancelled() -> eyre::Result<()> {
 
     cancellation_token.cancel();
     tokio::time::timeout(Duration::from_secs(5), reconcile_task).await??;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refuses_an_rpc_of_another_chain() -> eyre::Result<()> {
+    let setup = v3_setup().await?;
+    let mut config = config(&setup, &registered(&setup), setup.setup.threshold());
+    let another_chain = setup.anvil.chain_id() + 1;
+    config.chain_id = another_chain;
+    let err = oprf_key_gen_v2::start(config, CancellationToken::new())
+        .await
+        .expect_err("the RPC serves another chain");
+    assert!(
+        matches!(
+            err,
+            StartError::Registry(RegistryError::ChainIdMismatch { pinned, rpc })
+                if pinned == another_chain && rpc == setup.anvil.chain_id()
+        ),
+        "unexpected error: {err:?}"
+    );
     Ok(())
 }
 
