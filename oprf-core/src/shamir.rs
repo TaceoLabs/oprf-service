@@ -21,22 +21,30 @@ pub fn lagrange_from_coeff<C: Ciphersuite>(parties: &[u16]) -> Vec<C::Scalar> {
 ///
 /// Duplicates in `parties` are not detected and yield a wrong coefficient.
 #[must_use]
-#[expect(
-    clippy::missing_panics_doc,
-    reason = "the denominator is a product of differences of distinct identifiers"
-)]
 pub fn single_lagrange_from_coeff<C: Ciphersuite>(my_id: u16, parties: &[u16]) -> C::Scalar {
+    lagrange_coefficient_at::<C>(my_id, parties, 0)
+}
+
+/// Computes the Lagrange coefficient of `point` within `points` for interpolating at `x`.
+///
+/// Duplicates in `points` are not detected and yield a wrong coefficient.
+pub(crate) fn lagrange_coefficient_at<C: Ciphersuite>(
+    point: u16,
+    points: &[u16],
+    x: u16,
+) -> C::Scalar {
     let mut num = C::scalar_from_u64(1);
     let mut den = C::scalar_from_u64(1);
-    let i = C::scalar_from_u64(my_id.into());
-    for &id in parties {
-        if id != my_id {
-            let j = C::scalar_from_u64(id.into());
-            num = num * j;
-            den = den * (j - i);
+    let x = C::scalar_from_u64(x.into());
+    let i = C::scalar_from_u64(point.into());
+    for &other in points {
+        if other != point {
+            let j = C::scalar_from_u64(other.into());
+            num = num * (x - j);
+            den = den * (i - j);
         }
     }
-    num * C::invert_scalar(den).expect("the denominator is not zero")
+    num * C::invert_scalar(den).expect("the denominator is a product of non-zero differences")
 }
 
 /// Evaluates the polynomial with coefficients `poly` (low to high degree) at `x`.
@@ -110,5 +118,38 @@ pub(crate) mod test_utils {
             .map(|&i| shares[usize::from(i) - 1])
             .collect();
         (shares, lagrange_from_coeff::<BabyJubJub>(&parties))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::babyjubjub::BabyJubJub;
+
+    #[test]
+    fn interpolates_at_an_arbitrary_point() {
+        let mut rng = rand::thread_rng();
+        let polynomial: Vec<_> = (0..4)
+            .map(|_| BabyJubJub::random_scalar(&mut rng))
+            .collect();
+        let evaluate = |x: u16| evaluate_poly(&polynomial, BabyJubJub::scalar_from_u64(x.into()));
+        // An odd number of other points, so that a sign error in the coefficient does not cancel.
+        let points = [1, 4, 6, 7];
+
+        for x in [0, 2, 9] {
+            let interpolated = points
+                .iter()
+                .map(|&point| {
+                    lagrange_coefficient_at::<BabyJubJub>(point, &points, x) * evaluate(point)
+                })
+                .reduce(Add::add)
+                .expect("there are points");
+
+            assert_eq!(
+                interpolated,
+                evaluate(x),
+                "four points must determine a polynomial of degree three at {x}"
+            );
+        }
     }
 }
