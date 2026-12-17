@@ -53,18 +53,17 @@ impl WebSocketSession {
         Ok(Self { service, inner: ws })
     }
 
-    /// Attempts to send the provided message to the web-socket.
+    /// Attempts to send the provided message to the web-socket as a JSON text frame.
     pub(crate) async fn send<Msg: Serialize>(&mut self, msg: Msg) -> Result<(), NodeError> {
-        let mut buf = Vec::new();
-        ciborium::into_writer(&msg, &mut buf).expect("Can serialize msg");
-        if let Err(err) = self.inner.send(tungstenite::Message::binary(buf)).await {
+        let json = serde_json::to_string(&msg).expect("Can serialize msg");
+        if let Err(err) = self.inner.send(tungstenite::Message::text(json)).await {
             Err(NodeError::WsError(Box::new(err)))
         } else {
             Ok(())
         }
     }
 
-    /// Attempts to read the provided message from the web-socket.
+    /// Attempts to read the provided message from a JSON text frame of the web-socket.
     pub(crate) async fn read<Msg: for<'de> Deserialize<'de>>(&mut self) -> Result<Msg, NodeError> {
         let msg = match self.inner.next().await {
             Some(Ok(msg)) => msg,
@@ -82,7 +81,7 @@ impl WebSocketSession {
         };
 
         match msg {
-            tungstenite::Message::Binary(bytes) => match ciborium::from_reader(bytes.as_ref()) {
+            tungstenite::Message::Text(json) => match serde_json::from_str(&json) {
                 Ok(msg) => Ok(msg),
                 Err(_) => Err(NodeError::UnexpectedMessage {
                     reason: "could not parse message from server",
@@ -106,11 +105,11 @@ impl WebSocketSession {
                     ))))
                 }
             }
-            tungstenite::Message::Text(_) => Err(NodeError::UnexpectedMessage {
-                reason: "text frame received",
+            tungstenite::Message::Binary(_) => Err(NodeError::UnexpectedMessage {
+                reason: "binary frame received",
             }),
             _ => Err(NodeError::UnexpectedMessage {
-                reason: "non-binary frame received",
+                reason: "non-text frame received",
             }),
         }
     }
@@ -118,14 +117,20 @@ impl WebSocketSession {
 
 #[cfg(test)]
 mod tests {
+    use futures::{SinkExt as _, StreamExt as _};
     use http::header;
+    use serde_json::json;
     use tokio::net::TcpListener;
     use tokio_tungstenite::{
-        accept_hdr_async,
-        tungstenite::handshake::server::{Request, Response},
+        accept_async, accept_hdr_async,
+        tungstenite::{
+            self,
+            handshake::server::{Request, Response},
+        },
     };
 
     use super::{USER_AGENT, WebSocketSession};
+    use crate::NodeError;
 
     #[tokio::test]
     #[allow(
@@ -170,5 +175,77 @@ mod tests {
         let received_user_agent = server.await.expect("test server completes successfully");
 
         assert_eq!(received_user_agent.as_deref(), Some(USER_AGENT));
+    }
+
+    #[tokio::test]
+    async fn sends_json_text_frames_and_reads_json_replies() {
+        let (mut session, server) = session_with_server(|request| {
+            let tungstenite::Message::Text(text) = request else {
+                panic!("expected a text frame, got {request:?}");
+            };
+            let request: serde_json::Value = serde_json::from_str(&text).expect("request is JSON");
+            assert_eq!(request, json!({"a": 1}), "unexpected request");
+            tungstenite::Message::text(json!({"b": 2}).to_string())
+        })
+        .await;
+
+        session.send(json!({"a": 1})).await.expect("can send");
+        let reply = session.read::<serde_json::Value>().await;
+        server.await.expect("test server completes successfully");
+
+        assert_eq!(reply.expect("can read reply"), json!({"b": 2}));
+    }
+
+    #[tokio::test]
+    async fn rejects_binary_replies() {
+        let (mut session, server) =
+            session_with_server(|_| tungstenite::Message::binary(vec![0xa0])).await;
+
+        session.send(json!({"a": 1})).await.expect("can send");
+        let reply = session.read::<serde_json::Value>().await;
+        server.await.expect("test server completes successfully");
+
+        assert!(
+            matches!(
+                reply,
+                Err(NodeError::UnexpectedMessage {
+                    reason: "binary frame received"
+                })
+            ),
+            "binary reply accepted: {reply:?}"
+        );
+    }
+
+    /// Opens a session to a server that answers the first message with `reply`.
+    async fn session_with_server(
+        reply: impl FnOnce(tungstenite::Message) -> tungstenite::Message + Send + 'static,
+    ) -> (WebSocketSession, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("can bind test listener");
+        let address = listener.local_addr().expect("test listener has an address");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("can accept test connection");
+            let mut ws = accept_async(stream)
+                .await
+                .expect("can complete websocket handshake");
+            let request = ws
+                .next()
+                .await
+                .expect("client sends a message")
+                .expect("can read message");
+            ws.send(reply(request)).await.expect("can send reply");
+        });
+        let endpoint = format!("ws://{address}/api/test/oprf")
+            .parse()
+            .expect("test endpoint is a valid URI");
+        let session = WebSocketSession::new(
+            endpoint,
+            uuid::Uuid::new_v4(),
+            tokio_tungstenite::Connector::Plain,
+        )
+        .await
+        .expect("can open websocket session");
+        (session, server)
     }
 }

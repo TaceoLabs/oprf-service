@@ -13,13 +13,13 @@ publish = true
 
 [dependencies]
 ark-babyjubjub = { workspace = true }
-ciborium = { workspace = true }
 futures = { workspace = true }
 http = { workspace = true }
 oprf-core = { package = "taceo-oprf-core", path = "../oprf-core", version = "0.6" }
 oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", default-features = false }
 reqwest = { workspace = true, features = ["json"] }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 url = { workspace = true }

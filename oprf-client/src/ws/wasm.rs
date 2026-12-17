@@ -66,11 +66,10 @@ impl WebSocketSession {
         })
     }
 
-    /// Attempts to send the provided message to the web-socket.
+    /// Attempts to send the provided message to the web-socket as a JSON text frame.
     pub(crate) async fn send<Msg: Serialize>(&mut self, msg: Msg) -> Result<(), NodeError> {
-        let mut buf = Vec::new();
-        ciborium::into_writer(&msg, &mut buf).expect("Can serialize msg");
-        if let Err(e) = self.write.send(Message::Bytes(buf)).await {
+        let json = serde_json::to_string(&msg).expect("Can serialize msg");
+        if let Err(e) = self.write.send(Message::Text(json)).await {
             Err(NodeError::WsError(Box::new(std::io::Error::other(
                 format!("send failed: {e:?}"),
             ))))
@@ -79,11 +78,11 @@ impl WebSocketSession {
         }
     }
 
-    /// Attempts to read the provided message from the web-socket.
+    /// Attempts to read the provided message from a JSON text frame of the web-socket.
     pub(crate) async fn read<Msg: for<'de> Deserialize<'de>>(&mut self) -> Result<Msg, NodeError> {
         match self.read.next().await {
-            Some(Ok(Message::Bytes(bytes))) => {
-                if let Ok(msg) = ciborium::from_reader::<Msg, _>(bytes.as_slice()) {
+            Some(Ok(Message::Text(json))) => {
+                if let Ok(msg) = serde_json::from_str::<Msg>(&json) {
                     Ok(msg)
                 } else {
                     Err(NodeError::UnexpectedMessage {
@@ -91,8 +90,8 @@ impl WebSocketSession {
                     })
                 }
             }
-            Some(Ok(Message::Text(_))) => Err(NodeError::UnexpectedMessage {
-                reason: "text frame received",
+            Some(Ok(Message::Bytes(_))) => Err(NodeError::UnexpectedMessage {
+                reason: "binary frame received",
             }),
             Some(Err(WebSocketError::ConnectionClose(event))) => {
                 tracing::trace!("did get close frame: code={}", event.code);

@@ -41,6 +41,9 @@ pub struct OprfNodeServiceConfig {
 
     /// Max message size the websocket connection accepts.
     ///
+    /// The client sends JSON text frames, so this must fit the JSON encoding of a module's
+    /// request auth.
+    ///
     /// Defaults to `1024`.
     #[serde(default = "OprfNodeServiceConfig::default_ws_max_message_size")]
     pub ws_max_message_size: usize,
