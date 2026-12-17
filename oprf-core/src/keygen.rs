@@ -18,7 +18,7 @@ use zeroize::ZeroizeOnDrop;
 
 use crate::shamir;
 
-// TODO: key generation is BabyJubJub-only; it needs its own suite abstraction, new circuits and new contracts to support other curves.
+// TODO: remove this module together with the contract-assisted `oprf-key-gen`. `twohash::keygen` replaces it.
 
 // From SAFE-API paper (https://eprint.iacr.org/2023/522.pdf)
 // Absorb 2, squeeze 1,  domainsep = 0x4142
