@@ -63,9 +63,9 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     /// The scalar `m` with `s = r + m·k`.
     fn challenge_to_scalar(c: &Self::Challenge) -> Self::Scalar;
 
-    /// Canonical encoding absorbed by the nonce binder.
+    /// Canonical encoding absorbed by the transcript hashes.
     fn element_transcript_bytes(e: &Self::Element) -> impl AsRef<[u8]>;
-    /// Unbiased scalar from the nonce-binder XOF.
+    /// Unbiased scalar from the XOF output of a transcript hash.
     fn scalar_from_xof(xof: &mut blake3::OutputReader) -> Self::Scalar;
 
     /// Serializes an element.
