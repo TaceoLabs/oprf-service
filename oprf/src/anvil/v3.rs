@@ -1,15 +1,19 @@
 //! Brings a deployed `OprfKeyRegistry` to V3, the registry of the key generation without on-chain
-//! verification, and starts and aborts its sessions.
+//! verification, and starts, aborts and finalizes its sessions.
 //!
 //! The registry is used through `IOprfKeyRegistryV3` of `taceo-oprf-types`.
 
 use alloy::{
-    primitives::{Address, Bytes},
-    providers::DynProvider,
-    sol_types::SolCall as _,
+    primitives::{Address, B256, Bytes},
+    providers::{DynProvider, Provider as _},
+    signers::{SignerSync as _, local::PrivateKeySigner},
+    sol_types::{SolCall as _, SolStruct as _},
 };
 use eyre::Context as _;
-use oprf_types::{OprfKeyId, chain::v3::IOprfKeyRegistryV3};
+use oprf_types::{
+    OprfKeyId,
+    chain::v3::{self, IOprfKeyRegistryV3},
+};
 
 use super::deploy_contract;
 
@@ -110,4 +114,44 @@ pub async fn abort(
         eyre::bail!("failed to abort session {session_id}");
     }
     Ok(())
+}
+
+/// Registers `result` with one signature per signer.
+///
+/// `signers` are the registered peers, ordered by party id. Each signs `result` as EIP-712 typed
+/// data under the domain of the registry.
+///
+/// # Errors
+/// If a signer fails or the transaction fails.
+pub async fn finalize(
+    provider: DynProvider,
+    oprf_key_registry: Address,
+    result: IOprfKeyRegistryV3::Result,
+    signers: &[PrivateKeySigner],
+) -> eyre::Result<()> {
+    let chain_id = provider.get_chain_id().await?;
+    let domain = v3::eip712_domain(chain_id, oprf_key_registry);
+    let digest = result.eip712_signing_hash(&domain);
+    let signatures = signers
+        .iter()
+        .map(|signer| sign(signer, digest))
+        .collect::<eyre::Result<Vec<_>>>()?;
+    let session_id = result.sessionId;
+    let receipt = IOprfKeyRegistryV3::new(oprf_key_registry, provider)
+        .finalize(result, signatures)
+        .send()
+        .await?
+        .get_receipt()
+        .await?;
+    if !receipt.status() {
+        eyre::bail!("failed to finalize session {session_id}");
+    }
+    Ok(())
+}
+
+fn sign(signer: &PrivateKeySigner, digest: B256) -> eyre::Result<Bytes> {
+    let signature = signer
+        .sign_hash_sync(&digest)
+        .context("while signing the result")?;
+    Ok(Bytes::from(signature.as_bytes()))
 }
