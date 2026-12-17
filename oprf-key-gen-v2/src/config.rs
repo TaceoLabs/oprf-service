@@ -2,7 +2,7 @@
 
 use std::{fmt, num::NonZeroU16, str::FromStr, time::Duration};
 
-use alloy::primitives::Address;
+use alloy::primitives::{Address, ChainId};
 use nodes_common::web3::HttpRpcProviderConfig;
 use secrecy::SecretString;
 use serde::{Deserialize, Deserializer};
@@ -28,6 +28,12 @@ pub struct OprfKeyGenServiceConfig {
 
     /// The address of the `OprfKeyRegistry` contract.
     pub oprf_key_registry: Address,
+
+    /// The id of the chain the `OprfKeyRegistry` lives on.
+    ///
+    /// A configuration value because it is part of everything this instance signs. The RPC has
+    /// to serve this chain.
+    pub chain_id: ChainId,
 
     /// The blockchain RPC config.
     pub rpc: HttpRpcProviderConfig,
@@ -91,6 +97,7 @@ impl OprfKeyGenServiceConfig {
         peers: Vec<PinnedPeer>,
         threshold: NonZeroU16,
         oprf_key_registry: Address,
+        chain_id: ChainId,
         rpc: HttpRpcProviderConfig,
     ) -> Self {
         Self {
@@ -98,6 +105,7 @@ impl OprfKeyGenServiceConfig {
             peers,
             threshold,
             oprf_key_registry,
+            chain_id,
             rpc,
             block_tag: BlockTag::default(),
             session_poll_interval: default_session_poll_interval(),

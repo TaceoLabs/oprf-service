@@ -194,6 +194,7 @@ mod tests {
             ("SERVICE__PEERS", PEERS),
             ("SERVICE__THRESHOLD", "2"),
             ("SERVICE__OPRF_KEY_REGISTRY", REGISTRY),
+            ("SERVICE__CHAIN_ID", "31337"),
             ("SERVICE__RPC__HTTP_URLS", "http://localhost:8545"),
         ]
         .iter()

@@ -4,7 +4,7 @@ use std::num::NonZeroU16;
 
 use alloy::{
     eips::{BlockId, BlockNumberOrTag},
-    primitives::Address,
+    primitives::{Address, ChainId},
     providers::{DynProvider, MulticallError, Provider as _},
     transports::TransportError,
 };
@@ -24,6 +24,19 @@ use crate::{
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum RegistryError {
+    /// The chain id of the RPC could not be fetched.
+    #[error("cannot fetch the chain id")]
+    ChainId(#[source] TransportError),
+
+    /// The RPC serves another chain than the pinned one.
+    #[error("the RPC serves chain {rpc}, but chain {pinned} is pinned")]
+    ChainIdMismatch {
+        /// The pinned chain id.
+        pinned: ChainId,
+        /// The chain id the RPC reports.
+        rpc: ChainId,
+    },
+
     /// The number of the block to read at could not be fetched.
     #[error("cannot fetch the block number")]
     BlockNumber(#[source] TransportError),
@@ -79,26 +92,51 @@ pub enum RegistryError {
 pub(super) struct Registry {
     provider: web3::HttpRpcProvider,
     contract: IOprfKeyRegistryV3::IOprfKeyRegistryV3Instance<DynProvider>,
+    chain_id: ChainId,
     block_tag: BlockTag,
 }
 
 impl Registry {
+    /// The registry at `address` on the pinned chain `chain_id`, read at `block_tag`.
     pub(super) fn new(
         provider: web3::HttpRpcProvider,
         address: Address,
+        chain_id: ChainId,
         block_tag: BlockTag,
     ) -> Self {
         let contract = IOprfKeyRegistryV3::new(address, provider.inner());
         Self {
             provider,
             contract,
+            chain_id,
             block_tag,
         }
     }
 
-    /// Fails unless the registry is an `OprfKeyRegistryV3` whose peers and threshold equal the
-    /// pinned ones.
+    /// Fails unless the RPC serves the pinned chain and the registry is an `OprfKeyRegistryV3`
+    /// whose peers and threshold equal the pinned ones.
     pub(super) async fn check(&self, participants: &Participants) -> Result<(), RegistryError> {
+        self.ensure_pinned_chain().await?;
+        self.ensure_pinned_setup(participants).await
+    }
+
+    async fn ensure_pinned_chain(&self) -> Result<(), RegistryError> {
+        let rpc = self
+            .provider
+            .get_chain_id()
+            .await
+            .map_err(RegistryError::ChainId)?;
+        if rpc == self.chain_id {
+            Ok(())
+        } else {
+            Err(RegistryError::ChainIdMismatch {
+                pinned: self.chain_id,
+                rpc,
+            })
+        }
+    }
+
+    async fn ensure_pinned_setup(&self, participants: &Participants) -> Result<(), RegistryError> {
         let block = self.block_number().await?;
         let erc165 = ERC165::new(*self.contract.address(), self.provider.inner());
         let (is_v3, registered_peers, registered_threshold) = self
