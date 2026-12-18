@@ -20,6 +20,9 @@ pub struct Commitments<C: Ciphersuite> {
 }
 
 /// The commitments of another party as they were decoded, before any check.
+///
+/// Decoding validates every share commitment it is given, because only [`Self::check`] knows the number of parties.
+/// Limit the size of the encoding before decoding data from another party.
 #[derive(Debug, Deserialize)]
 #[serde(bound = "")]
 pub struct UncheckedCommitments<C: Ciphersuite> {
