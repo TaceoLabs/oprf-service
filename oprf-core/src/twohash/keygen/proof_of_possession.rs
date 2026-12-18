@@ -27,6 +27,15 @@ pub struct ProofOfPossession<C: Ciphersuite> {
     s: C::Scalar,
 }
 
+/// The commitments of a party whose proof of possession was verified, together with its party id.
+///
+/// Only [`ProofOfPossession::verify`] creates it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProvenCommitments<C: Ciphersuite> {
+    pub(super) sender: u16,
+    pub(super) commitments: Commitments<C>,
+}
+
 /// A proof of possession does not verify for the given commitments, session and sender.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the proof of possession does not verify")]
@@ -60,13 +69,16 @@ impl<C: Ciphersuite> ProofOfPossession<C> {
     /// If the proof was made for another constant term, session or sender, or is no valid proof at all.
     pub fn verify(
         &self,
-        commitments: &Commitments<C>,
+        commitments: Commitments<C>,
         session_context: &[u8; 32],
         sender: u16,
-    ) -> Result<(), InvalidProofOfPossession> {
+    ) -> Result<ProvenCommitments<C>, InvalidProofOfPossession> {
         let c = challenge::<C>(session_context, sender, &commitments.constant_term, &self.r);
         if C::generator() * self.s == self.r + commitments.constant_term * c {
-            Ok(())
+            Ok(ProvenCommitments {
+                sender,
+                commitments,
+            })
         } else {
             Err(InvalidProofOfPossession)
         }
@@ -108,19 +120,21 @@ mod tests {
 
         assert_eq!(
             prove(&polynomial).verify(
-                &polynomial.commitments(NUM_PARTIES),
+                polynomial.commitments(NUM_PARTIES),
                 &SESSION_CONTEXT,
                 SENDER
             ),
-            Ok(()),
-            "a proof must verify for what it was made for"
+            Ok(ProvenCommitments {
+                sender: SENDER,
+                commitments: polynomial.commitments(NUM_PARTIES),
+            }),
+            "a verified proof must hand back the commitments with their sender"
         );
     }
 
     #[test]
     fn rejects_another_session_context() {
         let polynomial = polynomial();
-        let commitments = polynomial.commitments(NUM_PARTIES);
         let proof = prove(&polynomial);
 
         for position in [0, 31] {
@@ -128,7 +142,7 @@ mod tests {
             other_context[position] ^= 1;
 
             assert_eq!(
-                proof.verify(&commitments, &other_context, SENDER),
+                proof.verify(polynomial.commitments(NUM_PARTIES), &other_context, SENDER),
                 Err(InvalidProofOfPossession),
                 "a proof must not verify in a session whose context differs in byte {position}"
             );
@@ -138,13 +152,16 @@ mod tests {
     #[test]
     fn rejects_another_sender() {
         let polynomial = polynomial();
-        let commitments = polynomial.commitments(NUM_PARTIES);
         let proof = prove(&polynomial);
 
         // Party ids that differ from the sender in the low byte and in the high byte only.
         for other_sender in [SENDER + 1, SENDER + 256] {
             assert_eq!(
-                proof.verify(&commitments, &SESSION_CONTEXT, other_sender),
+                proof.verify(
+                    polynomial.commitments(NUM_PARTIES),
+                    &SESSION_CONTEXT,
+                    other_sender
+                ),
                 Err(InvalidProofOfPossession),
                 "a proof of party {SENDER} must not verify for party {other_sender}"
             );
@@ -155,7 +172,7 @@ mod tests {
     fn rejects_the_commitments_of_another_polynomial() {
         assert_eq!(
             prove(&polynomial()).verify(
-                &polynomial().commitments(NUM_PARTIES),
+                polynomial().commitments(NUM_PARTIES),
                 &SESSION_CONTEXT,
                 SENDER
             ),
@@ -167,7 +184,6 @@ mod tests {
     #[test]
     fn rejects_a_tampered_proof() {
         let polynomial = polynomial();
-        let commitments = polynomial.commitments(NUM_PARTIES);
         let Proof { r, s } = prove(&polynomial);
 
         let tampered_response = Proof {
@@ -184,7 +200,11 @@ mod tests {
             (tampered_commitment, "nonce commitment"),
         ] {
             assert_eq!(
-                tampered.verify(&commitments, &SESSION_CONTEXT, SENDER),
+                tampered.verify(
+                    polynomial.commitments(NUM_PARTIES),
+                    &SESSION_CONTEXT,
+                    SENDER
+                ),
                 Err(InvalidProofOfPossession),
                 "a proof with another {part} must not verify"
             );
@@ -210,7 +230,7 @@ mod tests {
         };
 
         assert_eq!(
-            shifted_proof.verify(&shifted_commitments, &SESSION_CONTEXT, SENDER),
+            shifted_proof.verify(shifted_commitments, &SESSION_CONTEXT, SENDER),
             Err(InvalidProofOfPossession),
             "a proof must not carry over to a constant term at a known distance"
         );
@@ -235,7 +255,7 @@ mod tests {
         };
 
         assert_eq!(
-            forged.verify(&commitments, &SESSION_CONTEXT, SENDER),
+            forged.verify(commitments, &SESSION_CONTEXT, SENDER),
             Err(InvalidProofOfPossession),
             "a nonce commitment computed from the response must not verify"
         );
