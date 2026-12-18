@@ -2,7 +2,7 @@
 //!
 //! A party shares a [`SecretPolynomial`] among all parties: every party gets one [`ShareContribution`], and everyone gets the [`Commitments`].
 //! A receiver decodes the commitments of another party as [`UncheckedCommitments`], which become [`Commitments`] only through [`UncheckedCommitments::check`], and verifies its contribution with [`Commitments::verify_share`].
-//! In a key generation every party also publishes a [`ProofOfPossession`] for its constant term.
+//! In a key generation every party also publishes a [`ProofOfPossession`] for its constant term. Verifying it turns the commitments into [`ProvenCommitments`].
 
 mod commitments;
 mod polynomial;
@@ -10,4 +10,4 @@ mod proof_of_possession;
 
 pub use commitments::{Commitments, InvalidCommitments, InvalidShare, UncheckedCommitments};
 pub use polynomial::{SecretPolynomial, ShareContribution};
-pub use proof_of_possession::{InvalidProofOfPossession, ProofOfPossession};
+pub use proof_of_possession::{InvalidProofOfPossession, ProofOfPossession, ProvenCommitments};
