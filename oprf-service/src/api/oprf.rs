@@ -353,7 +353,7 @@ async fn challenge(
             num_coeffs,
         });
     }
-    let my_coeff = party_id.into_inner() + 1;
+    let my_coeff = party_id.evaluation_point();
     if !coeffs.contains(&my_coeff) {
         return Err(Error::MissingMyCoefficient);
     }

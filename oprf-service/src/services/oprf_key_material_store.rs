@@ -121,7 +121,7 @@ impl OprfKeyMaterialStore {
             key_material,
         } = session;
         let lagrange_coefficient = shamir::single_lagrange_from_coeff::<Curve>(
-            my_party_id.into_inner() + 1,
+            my_party_id.evaluation_point(),
             challenge.get_contributing_parties(),
         );
         dlog_session.challenge(
