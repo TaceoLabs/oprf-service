@@ -23,12 +23,20 @@ ark-ff = { workspace = true }
 ark-serde-compat = { workspace = true, features = ["babyjubjub"] }
 ark-serialize = { workspace = true, features = ["derive"] }
 blake3 = { workspace = true }
+digest = { version = "0.10", optional = true }
 itertools = { workspace = true }
+p384 = { version = "0.13", default-features = false, features = [
+  "hash2curve",
+  "voprf"
+], optional = true }
 poseidon2 = { workspace = true, features = ["bn254", "t3", "t4", "t16"] }
 rand.workspace = true
 serde = { workspace = true, features = ["derive"] }
 subtle = "2"
 uuid = { workspace = true, features = ["v4"] }
+voprf = { version = "0.5.0", default-features = false, features = [
+  "ristretto255-ciphersuite"
+], optional = true }
 zeroize = { workspace = true, features = ["derive"] }
 
 [dev-dependencies]
@@ -48,6 +56,7 @@ serde_json = { workspace = true }
 
 [features]
 default = ["server"]
+rfc9497 = ["dep:digest", "dep:p384", "dep:voprf"]
 server = []
 
 [lints]

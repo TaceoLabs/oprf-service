@@ -53,7 +53,11 @@ impl<C: Ciphersuite> DLogEqualityProof<C> {
 
     /// Creates a Chaum-Pedersen proof which shows that C=x*B and A=x*G share the same dlog x. This proof can be verified using A, B and C.
     pub fn proof(b: C::Element, x: C::Scalar, rng: &mut (impl CryptoRng + Rng)) -> Self {
-        let k = C::random_scalar(rng);
+        Self::proof_with_nonce(b, x, C::random_scalar(rng))
+    }
+
+    /// [`Self::proof`] with the nonce `k`, which must be uniformly random and never reused.
+    pub(crate) fn proof_with_nonce(b: C::Element, x: C::Scalar, k: C::Scalar) -> Self {
         let e = C::dleq_challenge(&DleqTranscript {
             public_key: C::generator() * x,
             blinded: b,
