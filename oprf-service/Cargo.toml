@@ -28,7 +28,7 @@ oprf-core = { package = "taceo-oprf-core", path = "../oprf-core", version = "0.6
 oprf-store = { package = "taceo-oprf-store", path = "../oprf-store", version = "0.2", features = [
   "postgres",
 ], optional = true }
-oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["service"] }
+oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16.4", features = ["service"] }
 parking_lot = { workspace = true }
 rand.workspace = true
 secrecy = { workspace = true, features = ["serde"] }
