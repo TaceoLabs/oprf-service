@@ -434,8 +434,8 @@ impl TestNode {
     }
 }
 
-/// Generates `n` Shamir shares (for party indices `1..=n`, matching [`PartyId`]'s
-/// `party_id + 1` coefficient convention) of a single random secret, of degree `threshold - 1`,
+/// Generates `n` Shamir shares (for party indices `1..=n`, matching
+/// [`PartyId::evaluation_point`]) of a single random secret, of degree `threshold - 1`,
 /// together with the corresponding OPRF public key. Used to give a cluster of real nodes
 /// consistent key material so a genuine threshold protocol run across them succeeds.
 fn generate_shamir_shares<R: Rng + CryptoRng>(
