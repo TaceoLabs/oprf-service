@@ -7,11 +7,11 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use zeroize::ZeroizeOnDrop;
 
 use super::{commitments::Commitments, proof_of_possession::ProofOfPossession};
-use crate::{ciphersuite::Ciphersuite, ddlog_equality::shamir::DLogShareShamir, shamir};
+use crate::{PartyId, ciphersuite::Ciphersuite, ddlog_equality::shamir::DLogShareShamir, shamir};
 
 /// The polynomial `f` of degree `threshold - 1` that a party shares among all parties.
 ///
-/// Party `j` gets `f(j + 1)`. Any `threshold` parties can recover the constant term `f(0)` from what they got, fewer learn nothing about it.
+/// Party `j` gets `f(j + 1)`, the evaluation at its [`PartyId::evaluation_point`]. Any `threshold` parties can recover the constant term `f(0)` from what they got, fewer learn nothing about it.
 ///
 /// A polynomial is for one session only. Sharing it again with other parameters reveals the constant term.
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]
@@ -67,6 +67,7 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
         Commitments {
             constant_term: C::generator() * self.coefficients[0],
             shares: (0..num_parties)
+                .map(PartyId)
                 .map(|party| C::generator() * self.evaluate_for(party))
                 .collect(),
         }
@@ -74,7 +75,7 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
 
     /// The contribution that goes to `party` and to nobody else.
     #[must_use]
-    pub fn share_for(&self, party: u16) -> ShareContribution<C> {
+    pub fn share_for(&self, party: PartyId) -> ShareContribution<C> {
         ShareContribution(self.evaluate_for(party))
     }
 
@@ -84,7 +85,7 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
     pub fn prove_possession(
         &self,
         session_context: &[u8; 32],
-        sender: u16,
+        sender: PartyId,
         rng: &mut (impl CryptoRng + Rng),
     ) -> ProofOfPossession<C> {
         ProofOfPossession::prove(self.coefficients[0], session_context, sender, rng)
@@ -102,8 +103,8 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
         Self { coefficients }
     }
 
-    fn evaluate_for(&self, party: u16) -> C::Scalar {
-        let evaluation_point = C::scalar_from_u64(u64::from(party) + 1);
+    fn evaluate_for(&self, party: PartyId) -> C::Scalar {
+        let evaluation_point = C::scalar_from_u64(u64::from(party.evaluation_point()));
         shamir::evaluate_poly(&self.coefficients, evaluation_point)
     }
 }
@@ -144,7 +145,8 @@ mod tests {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
         assert_eq!(
-            BabyJubJub::generator() * interpolate_constant_term(&polynomial, &[0, 2, 4]),
+            BabyJubJub::generator()
+                * interpolate_constant_term(&polynomial, &[0, 2, 4].map(PartyId)),
             polynomial.commitments(NUM_PARTIES).constant_term,
             "threshold many contributions must interpolate to the committed constant term"
         );
@@ -155,7 +157,7 @@ mod tests {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
         assert_ne!(
-            BabyJubJub::generator() * interpolate_constant_term(&polynomial, &[0, 2]),
+            BabyJubJub::generator() * interpolate_constant_term(&polynomial, &[0, 2].map(PartyId)),
             polynomial.commitments(NUM_PARTIES).constant_term,
             "the polynomial must have degree threshold - 1"
         );
@@ -166,7 +168,7 @@ mod tests {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
         let contributions: Vec<_> = (0..NUM_PARTIES)
-            .map(|party| BabyJubJub::generator() * polynomial.share_for(party).0)
+            .map(|party| BabyJubJub::generator() * polynomial.share_for(PartyId(party)).0)
             .collect();
 
         assert_eq!(
@@ -184,7 +186,7 @@ mod tests {
         let polynomial = Polynomial::reshare(&mut rng, DLogShareShamir::new(share), THRESHOLD);
 
         assert_eq!(
-            interpolate_constant_term(&polynomial, &[1, 3, 4]),
+            interpolate_constant_term(&polynomial, &[1, 3, 4].map(PartyId)),
             share,
             "the contributions must be a sharing of the current share"
         );
@@ -261,8 +263,12 @@ mod tests {
             .expect("a polynomial without coefficients must be rejected");
     }
 
-    fn interpolate_constant_term(polynomial: &Polynomial, parties: &[u16]) -> Scalar {
-        let evaluation_points: Vec<u16> = parties.iter().map(|party| party + 1).collect();
+    fn interpolate_constant_term(polynomial: &Polynomial, parties: &[PartyId]) -> Scalar {
+        let evaluation_points: Vec<u16> = parties
+            .iter()
+            .copied()
+            .map(PartyId::evaluation_point)
+            .collect();
         let contributions: Vec<Scalar> = parties
             .iter()
             .map(|&party| polynomial.share_for(party).0)
