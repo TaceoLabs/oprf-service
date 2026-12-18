@@ -912,8 +912,8 @@ pub fn generate_challenge_request(sessions: &OprfSessions) -> DLogCommitmentsSha
     let contributing_parties = sessions
         .party_ids
         .iter()
-        // init_sessions rejects the one party ID this would overflow for
-        .map(|id| id.into_inner() + 1)
+        // init_sessions rejects the one party id that has no evaluation point
+        .map(|id| id.evaluation_point())
         .collect::<Vec<_>>();
     // Combine commitments from all sessions and create a single challenge
     DLogCommitmentsShamir::combine_commitments(&sessions.commitments, contributing_parties)
