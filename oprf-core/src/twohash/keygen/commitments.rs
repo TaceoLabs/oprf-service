@@ -5,7 +5,7 @@ use std::{iter, num::NonZeroU16, ops::Add};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::polynomial::ShareContribution;
-use crate::{ciphersuite::Ciphersuite, shamir};
+use crate::{PartyId, ciphersuite::Ciphersuite, shamir};
 
 /// What a party publishes about its polynomial `f`: `f(0)·G`, and `f(j + 1)·G` for every party `j`.
 ///
@@ -159,10 +159,13 @@ impl<C: Ciphersuite> Commitments<C> {
     /// If it is not, or if there is no commitment for `party`.
     pub fn verify_share(
         &self,
-        party: u16,
+        party: PartyId,
         contribution: &ShareContribution<C>,
     ) -> Result<(), InvalidShare> {
-        let commitment = self.shares.get(usize::from(party)).ok_or(InvalidShare)?;
+        let commitment = self
+            .shares
+            .get(usize::from(party.into_inner()))
+            .ok_or(InvalidShare)?;
         if C::generator() * contribution.0 == *commitment {
             Ok(())
         } else {
@@ -318,11 +321,11 @@ mod tests {
         let polynomial = SecretPolynomial::random(&mut rand::thread_rng(), non_zero(2));
         let commitments: Commitments<BabyJubJub> = polynomial.commitments(3);
 
-        for party in 0..3 {
+        for party in (0..3).map(PartyId) {
             assert_eq!(
                 commitments.verify_share(party, &polynomial.share_for(party)),
                 Ok(()),
-                "party {party} must be able to verify its own contribution"
+                "{party} must be able to verify its own contribution"
             );
         }
     }
@@ -333,7 +336,7 @@ mod tests {
         let commitments: Commitments<BabyJubJub> = polynomial.commitments(3);
 
         assert_eq!(
-            commitments.verify_share(0, &polynomial.share_for(1)),
+            commitments.verify_share(PartyId(0), &polynomial.share_for(PartyId(1))),
             Err(InvalidShare),
             "the contribution of party 1 must not verify for party 0"
         );
@@ -345,7 +348,7 @@ mod tests {
         let commitments: Commitments<BabyJubJub> = polynomial.commitments(3);
 
         assert_eq!(
-            commitments.verify_share(3, &polynomial.share_for(3)),
+            commitments.verify_share(PartyId(3), &polynomial.share_for(PartyId(3))),
             Err(InvalidShare),
             "there is no commitment for a fourth party"
         );

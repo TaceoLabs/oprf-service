@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::commitments::Commitments;
-use crate::ciphersuite::Ciphersuite;
+use crate::{PartyId, ciphersuite::Ciphersuite};
 
 const LABEL: &[u8] = b"TACEO-OPRF-TWOHASH-KEYGEN-PROOF-OF-POSSESSION-v1";
 
@@ -32,7 +32,7 @@ pub struct ProofOfPossession<C: Ciphersuite> {
 /// Only [`ProofOfPossession::verify`] creates it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ProvenCommitments<C: Ciphersuite> {
-    pub(super) sender: u16,
+    pub(super) sender: PartyId,
     pub(super) commitments: Commitments<C>,
 }
 
@@ -46,7 +46,7 @@ impl<C: Ciphersuite> ProofOfPossession<C> {
     pub(super) fn prove(
         constant_term: C::Scalar,
         session_context: &[u8; 32],
-        sender: u16,
+        sender: PartyId,
         rng: &mut (impl CryptoRng + Rng),
     ) -> Self {
         let nonce = Zeroizing::new(C::random_scalar(rng));
@@ -71,7 +71,7 @@ impl<C: Ciphersuite> ProofOfPossession<C> {
         &self,
         commitments: Commitments<C>,
         session_context: &[u8; 32],
-        sender: u16,
+        sender: PartyId,
     ) -> Result<ProvenCommitments<C>, InvalidProofOfPossession> {
         let c = challenge::<C>(session_context, sender, &commitments.constant_term, &self.r);
         if C::generator() * self.s == self.r + commitments.constant_term * c {
@@ -87,14 +87,14 @@ impl<C: Ciphersuite> ProofOfPossession<C> {
 
 fn challenge<C: Ciphersuite>(
     session_context: &[u8; 32],
-    sender: u16,
+    sender: PartyId,
     constant_term: &C::Element,
     r: &C::Element,
 ) -> C::Scalar {
     let mut hasher = blake3::Hasher::new();
     hasher.update(LABEL);
     hasher.update(session_context);
-    hasher.update(&sender.to_le_bytes());
+    hasher.update(&sender.into_inner().to_le_bytes());
     hasher.update(C::element_transcript_bytes(constant_term).as_ref());
     hasher.update(C::element_transcript_bytes(r).as_ref());
     C::scalar_from_xof(&mut hasher.finalize_xof())
@@ -111,7 +111,7 @@ mod tests {
     type Proof = ProofOfPossession<BabyJubJub>;
 
     const SESSION_CONTEXT: [u8; 32] = [7; 32];
-    const SENDER: u16 = 1;
+    const SENDER: PartyId = PartyId(1);
     const NUM_PARTIES: u16 = 3;
 
     #[test]
@@ -155,7 +155,7 @@ mod tests {
         let proof = prove(&polynomial);
 
         // Party ids that differ from the sender in the low byte and in the high byte only.
-        for other_sender in [SENDER + 1, SENDER + 256] {
+        for other_sender in [PartyId(2), PartyId(257)] {
             assert_eq!(
                 proof.verify(
                     polynomial.commitments(NUM_PARTIES),
@@ -163,7 +163,7 @@ mod tests {
                     other_sender
                 ),
                 Err(InvalidProofOfPossession),
-                "a proof of party {SENDER} must not verify for party {other_sender}"
+                "a proof of {SENDER} must not verify for {other_sender}"
             );
         }
     }
