@@ -18,5 +18,8 @@ pub mod ddlog_equality;
 pub mod dlog_equality;
 pub mod keygen;
 pub mod oprf;
+mod party_id;
 pub mod shamir;
 pub mod twohash;
+
+pub use party_id::PartyId;

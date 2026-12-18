@@ -18,6 +18,7 @@ use ark_serialize::CanonicalDeserialize;
 use ark_serialize::CanonicalSerialize;
 #[cfg(feature = "chain")]
 use circom_types::{ark_bn254::Bn254, groth16::Proof};
+pub use oprf_core::PartyId;
 use oprf_core::{
     babyjubjub::{InvalidPoint, Point},
     ddlog_equality::shamir::DLogShareShamir,
@@ -25,10 +26,6 @@ use oprf_core::{
 use serde::{Deserialize, Serialize};
 
 use crate::{Curve, ShareEpoch, api::OprfPublicKeyWithEpoch};
-
-/// The party id of the OPRF node.
-#[derive(Debug, Clone, Serialize, Deserialize, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PartyId(pub u16);
 
 /// The ephemeral public key of an OPRF node.
 ///
@@ -108,14 +105,6 @@ pub struct SecretGenCiphertext {
     /// The commitment to the encrypted value. Computed as xG, where x
     /// is the plaintext and G the generator of `BabyJubJub`.
     pub commitment: ark_babyjubjub::EdwardsAffine,
-}
-
-impl PartyId {
-    /// Converts to a `u16`.
-    #[must_use]
-    pub const fn into_inner(self) -> u16 {
-        self.0
-    }
 }
 
 impl From<ark_babyjubjub::EdwardsAffine> for OprfPublicKey {
@@ -214,24 +203,6 @@ impl SecretGenCiphertext {
             cipher,
             commitment,
         }
-    }
-}
-
-impl fmt::Display for PartyId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&format!("PartyId({})", self.0))
-    }
-}
-
-impl From<u16> for PartyId {
-    fn from(value: u16) -> Self {
-        Self(value)
-    }
-}
-
-impl From<PartyId> for u16 {
-    fn from(value: PartyId) -> Self {
-        value.0
     }
 }
 
