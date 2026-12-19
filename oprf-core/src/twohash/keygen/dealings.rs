@@ -19,6 +19,7 @@ use crate::{PartyId, ciphersuite::Ciphersuite, ddlog_equality::shamir::DLogShare
 #[derive(Debug)]
 pub struct Dealings<C: Ciphersuite> {
     senders: Vec<Sender<C>>,
+    public_key: C::Element,
 }
 
 #[derive(Debug)]
@@ -33,6 +34,14 @@ struct Sender<C: Ciphersuite> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidDealings {
+    /// The aggregate share for {0} is the identity.
+    #[error("The aggregate share for {0} is the identity")]
+    IdentityShare(PartyId),
+
+    /// The aggregate public key is the identity.
+    #[error("The aggregate public key is the identity")]
+    IdentityPublicKey,
+
     /// The producer count must equal the threshold.
     #[error("The producer count must equal the threshold")]
     WrongProducerCount,
@@ -68,6 +77,7 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Combines the commitments of the parties of a key generation, whose proofs of possession were verified.
     ///
     /// # Errors
+    /// If the aggregate key or any aggregate share is the identity.
     /// If thresholds differ or two parties committed to the same constant term.
     ///
     /// # Panics
@@ -89,9 +99,7 @@ impl<C: Ciphersuite> Dealings<C> {
                 commitments: proven.commitments,
             })
             .collect();
-        let dealings = Self { senders };
-        dealings.ensure_distinct_constant_terms()?;
-        Ok(dealings)
+        Self::checked(senders)
     }
 
     /// Combines what the producers of a reshare published: one entry per producer, with its party id.
@@ -100,6 +108,7 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Producers whose wrong shares cancel each other out pass, and the parties end up with the shares they would have got from the right ones.
     ///
     /// # Errors
+    /// If the aggregate key or any aggregate share is the identity.
     /// If thresholds differ or the producer count differs from the threshold, or two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
     ///
     /// # Panics
@@ -125,8 +134,7 @@ impl<C: Ciphersuite> Dealings<C> {
                 commitments,
             })
             .collect();
-        let dealings = Self { senders };
-        dealings.ensure_distinct_constant_terms()?;
+        let dealings = Self::checked(senders)?;
         if dealings.public_key() != registered_public_key {
             return Err(InvalidDealings::PublicKeyMismatch);
         }
@@ -136,10 +144,35 @@ impl<C: Ciphersuite> Dealings<C> {
     /// The public key the senders share.
     #[must_use]
     pub fn public_key(&self) -> C::Element {
-        self.senders
+        self.public_key
+    }
+    fn checked(senders: Vec<Sender<C>>) -> Result<Self, InvalidDealings> {
+        let public_key = senders
             .iter()
             .map(|sender| sender.commitments.constant_term * sender.weight)
-            .fold(C::identity(), Add::add)
+            .fold(C::identity(), Add::add);
+        let dealings = Self {
+            senders,
+            public_key,
+        };
+        dealings.ensure_distinct_constant_terms()?;
+        if public_key == C::identity() {
+            return Err(InvalidDealings::IdentityPublicKey);
+        }
+
+        for index in 0..dealings.num_parties() {
+            let share = dealings
+                .senders
+                .iter()
+                .map(|sender| sender.commitments.shares[index] * sender.weight)
+                .fold(C::identity(), Add::add);
+            if share == C::identity() {
+                return Err(InvalidDealings::IdentityShare(PartyId(
+                    u16::try_from(index).expect("party index fits"),
+                )));
+            }
+        }
+        Ok(dealings)
     }
 
     /// Combines the contributions that `party` got from the senders, in the order of the senders, into its share of the key.
@@ -279,6 +312,34 @@ mod tests {
             Dealings::reshare(inputs, BabyJubJub::generator()).err(),
             Some(InvalidDealings::ThresholdMismatch)
         );
+    }
+    #[test]
+    fn rejects_identity_aggregates() {
+        for (second, error) in [
+            (linear(2, 1), InvalidDealings::IdentityPublicKey),
+            (linear(3, 1), InvalidDealings::IdentityShare(PartyId(0))),
+        ] {
+            let inputs =
+                producer_commitments(&[PartyId(0), PartyId(1)], &[linear(1, 1), second], 2);
+            assert_eq!(
+                Dealings::reshare(inputs, BabyJubJub::identity()).err(),
+                Some(error)
+            );
+        }
+        for (a, b, error) in [
+            (1_u64, 2, InvalidDealings::IdentityPublicKey),
+            (3, 1, InvalidDealings::IdentityShare(PartyId(0))),
+        ] {
+            let second = serde_json::from_value(serde_json::json!([
+                (-Scalar::from(a)).to_string(),
+                b.to_string()
+            ]))
+            .expect("valid polynomial");
+            assert_eq!(
+                Dealings::key_generation(published(&[linear(1, 1), second], 2)).err(),
+                Some(error)
+            );
+        }
     }
     #[test]
     fn key_generation_shares_the_sum_of_the_constant_terms() {
