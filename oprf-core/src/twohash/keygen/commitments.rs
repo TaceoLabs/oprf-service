@@ -76,7 +76,7 @@ impl<C: Ciphersuite> UncheckedCommitments<C> {
     /// Checks the commitments of a party for a run with `num_parties` parties and the given `threshold`.
     ///
     /// There must be one share commitment per party, no commitment may be the identity, and all commitments must lie on one polynomial of degree at most `threshold - 1`.
-    /// A lower degree passes: it cannot be told apart from an honest polynomial, and it only weakens what the sender itself contributes.
+    /// Individual polynomials may have lower degree. Dealings checks the exact aggregate degree.
     ///
     /// # Errors
     /// If one of these conditions does not hold.
@@ -149,7 +149,11 @@ fn ensure_one_polynomial<C: Ciphersuite>(
     Ok(())
 }
 
-fn interpolate<C: Ciphersuite>(base: &[u16], base_points: &[C::Element], x: u16) -> C::Element {
+pub(super) fn interpolate<C: Ciphersuite>(
+    base: &[u16],
+    base_points: &[C::Element],
+    x: u16,
+) -> C::Element {
     base.iter()
         .zip(base_points)
         .map(|(&point, &commitment)| {

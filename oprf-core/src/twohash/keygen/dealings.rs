@@ -34,6 +34,10 @@ struct Sender<C: Ciphersuite> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidDealings {
+    /// The aggregate polynomial has degree below threshold minus one.
+    #[error("The aggregate polynomial has degree below threshold minus one")]
+    InsufficientDegree,
+
     /// The aggregate share for {0} is the identity.
     #[error("The aggregate share for {0} is the identity")]
     IdentityShare(PartyId),
@@ -77,6 +81,7 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Combines the commitments of the parties of a key generation, whose proofs of possession were verified.
     ///
     /// # Errors
+    /// If the aggregate degree is below threshold minus one.
     /// If the aggregate key or any aggregate share is the identity.
     /// If thresholds differ or two parties committed to the same constant term.
     ///
@@ -108,6 +113,7 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Producers whose wrong shares cancel each other out pass, and the parties end up with the shares they would have got from the right ones.
     ///
     /// # Errors
+    /// If the aggregate degree is below threshold minus one.
     /// If the aggregate key or any aggregate share is the identity.
     /// If thresholds differ or the producer count differs from the threshold, or two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
     ///
@@ -160,6 +166,7 @@ impl<C: Ciphersuite> Dealings<C> {
             return Err(InvalidDealings::IdentityPublicKey);
         }
 
+        let mut points = vec![public_key];
         for index in 0..dealings.num_parties() {
             let share = dealings
                 .senders
@@ -170,6 +177,15 @@ impl<C: Ciphersuite> Dealings<C> {
                 return Err(InvalidDealings::IdentityShare(PartyId(
                     u16::try_from(index).expect("party index fits"),
                 )));
+            }
+            points.push(share);
+        }
+        let degree = dealings.senders[0].commitments.threshold.get() - 1;
+        if degree > 0 {
+            let base: Vec<_> = (0..degree).collect();
+            let (prefix, rest) = points.split_at(usize::from(degree));
+            if super::commitments::interpolate::<C>(&base, prefix, degree) == rest[0] {
+                return Err(InvalidDealings::InsufficientDegree);
             }
         }
         Ok(dealings)
@@ -340,6 +356,28 @@ mod tests {
                 Some(error)
             );
         }
+    }
+    #[test]
+    fn rejects_degree_collapse() {
+        let inputs =
+            producer_commitments(&[PartyId(0), PartyId(1)], &[linear(8, 1), linear(9, 2)], 3);
+        assert_eq!(
+            Dealings::reshare(inputs, BabyJubJub::generator() * Scalar::from(7_u64)).err(),
+            Some(InvalidDealings::InsufficientDegree)
+        );
+        let polys = [1_u64, 2, 3].map(|a| {
+            let high = if a == 3 {
+                -Scalar::from(2_u64)
+            } else {
+                Scalar::from(1_u64)
+            };
+            serde_json::from_value(serde_json::json!([a.to_string(), "1", high.to_string()]))
+                .expect("valid polynomial")
+        });
+        assert_eq!(
+            Dealings::key_generation(published(&polys, 3)).err(),
+            Some(InvalidDealings::InsufficientDegree)
+        );
     }
     #[test]
     fn key_generation_shares_the_sum_of_the_constant_terms() {
