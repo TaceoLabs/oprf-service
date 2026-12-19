@@ -137,7 +137,8 @@ fn key_generation_run() -> Value {
                 .expect("an honest proof verifies")
         })
         .collect();
-    let dealings = Dealings::key_generation(proven).expect("an honest key generation combines");
+    let dealings = Dealings::key_generation(proven, &SESSION_CONTEXT)
+        .expect("an honest key generation combines");
 
     let parties: Vec<Value> = polynomials
         .iter()

@@ -34,6 +34,10 @@ struct Sender<C: Ciphersuite> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidDealings {
+    /// A proof was verified for another session.
+    #[error("A proof was verified for another session")]
+    SessionMismatch,
+
     /// The aggregate polynomial has degree below threshold minus one.
     #[error("The aggregate polynomial has degree below threshold minus one")]
     InsufficientDegree,
@@ -81,19 +85,29 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Combines the commitments of the parties of a key generation, whose proofs of possession were verified.
     ///
     /// # Errors
+    /// If any proof was verified for another session.
     /// If the aggregate degree is below threshold minus one.
     /// If the aggregate key or any aggregate share is the identity.
     /// If thresholds differ or two parties committed to the same constant term.
     ///
     /// # Panics
     /// If there is no sender, or if the senders are not exactly the parties the commitments are for.
-    pub fn key_generation(commitments: Vec<ProvenCommitments<C>>) -> Result<Self, InvalidDealings> {
+    pub fn key_generation(
+        commitments: Vec<ProvenCommitments<C>>,
+        session_context: &[u8; 32],
+    ) -> Result<Self, InvalidDealings> {
         let (num_parties, _threshold) =
             parameters(commitments.iter().map(|proven| &proven.commitments))?;
         assert!(
             commitments.len() == num_parties,
             "a key generation needs one sender per party"
         );
+        if commitments
+            .iter()
+            .any(|c| &c.session_context != session_context)
+        {
+            return Err(InvalidDealings::SessionMismatch);
+        }
         let parties: Vec<PartyId> = commitments.iter().map(|proven| proven.sender).collect();
         assert_distinct_parties(&parties, num_parties);
         let senders = commitments
@@ -313,7 +327,7 @@ mod tests {
         let mut polys = polynomials(2, 3);
         polys[0] = Polynomial::random(&mut rand::thread_rng(), non_zero(3));
         assert_eq!(
-            Dealings::key_generation(published(&polys, 3)).err(),
+            Dealings::key_generation(published(&polys, 3), &SESSION_CONTEXT).err(),
             Some(InvalidDealings::ThresholdMismatch)
         );
         let mut inputs = producer_commitments(&PRODUCERS, &polys, 3);
@@ -352,7 +366,8 @@ mod tests {
             ]))
             .expect("valid polynomial");
             assert_eq!(
-                Dealings::key_generation(published(&[linear(1, 1), second], 2)).err(),
+                Dealings::key_generation(published(&[linear(1, 1), second], 2), &SESSION_CONTEXT)
+                    .err(),
                 Some(error)
             );
         }
@@ -375,8 +390,26 @@ mod tests {
                 .expect("valid polynomial")
         });
         assert_eq!(
-            Dealings::key_generation(published(&polys, 3)).err(),
+            Dealings::key_generation(published(&polys, 3), &SESSION_CONTEXT).err(),
             Some(InvalidDealings::InsufficientDegree)
+        );
+    }
+    #[test]
+    fn rejects_other_sessions() {
+        let polys = polynomials(2, 3);
+        let other = [8; 32];
+        assert_eq!(
+            Dealings::key_generation(published(&polys, 3), &other).err(),
+            Some(InvalidDealings::SessionMismatch)
+        );
+        let mut inputs = published(&polys, 3);
+        inputs[0] = polys[0]
+            .prove_possession(&other, PartyId(0), &mut rand::thread_rng())
+            .verify(polys[0].commitments(3), &other, PartyId(0))
+            .expect("valid other session");
+        assert_eq!(
+            Dealings::key_generation(inputs, &SESSION_CONTEXT).err(),
+            Some(InvalidDealings::SessionMismatch)
         );
     }
     #[test]
@@ -389,8 +422,8 @@ mod tests {
                 .map(|proven| proven.commitments.constant_term)
                 .fold(BabyJubJub::identity(), Add::add);
 
-            let dealings =
-                Dealings::key_generation(published).expect("an honest key generation combines");
+            let dealings = Dealings::key_generation(published, &SESSION_CONTEXT)
+                .expect("an honest key generation combines");
 
             assert_eq!(
                 dealings.public_key(),
@@ -413,8 +446,8 @@ mod tests {
         polynomials.reverse();
         published.reverse();
 
-        let dealings =
-            Dealings::key_generation(published).expect("an honest key generation combines");
+        let dealings = Dealings::key_generation(published, &SESSION_CONTEXT)
+            .expect("an honest key generation combines");
 
         assert_eq!(
             BabyJubJub::generator()
@@ -438,7 +471,7 @@ mod tests {
         published.reverse();
 
         assert_eq!(
-            Dealings::key_generation(published).err(),
+            Dealings::key_generation(published, &SESSION_CONTEXT).err(),
             Some(InvalidDealings::DuplicateConstantTerm {
                 first: PartyId(2),
                 second: PartyId(0)
@@ -616,7 +649,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "there must be at least one sender")]
     fn panics_without_senders() {
-        let _unreachable = Dealings::<BabyJubJub>::key_generation(Vec::new());
+        let _unreachable = Dealings::<BabyJubJub>::key_generation(Vec::new(), &SESSION_CONTEXT);
     }
 
     #[test]
@@ -625,7 +658,7 @@ mod tests {
         let mut published = published(&polynomials(THRESHOLD, NUM_PARTIES), NUM_PARTIES);
         published.pop();
 
-        let _unreachable = Dealings::key_generation(published);
+        let _unreachable = Dealings::key_generation(published, &SESSION_CONTEXT);
     }
 
     #[test]
@@ -634,7 +667,7 @@ mod tests {
         let mut published = published(&polynomials(THRESHOLD, NUM_PARTIES), NUM_PARTIES);
         published[2].sender = PartyId(0);
 
-        let _unreachable = Dealings::key_generation(published);
+        let _unreachable = Dealings::key_generation(published, &SESSION_CONTEXT);
     }
 
     #[test]
@@ -682,8 +715,9 @@ mod tests {
     #[should_panic(expected = "there must be one contribution per sender")]
     fn panics_on_a_wrong_number_of_contributions() {
         let polynomials = polynomials(THRESHOLD, NUM_PARTIES);
-        let dealings = Dealings::key_generation(published(&polynomials, NUM_PARTIES))
-            .expect("an honest key generation combines");
+        let dealings =
+            Dealings::key_generation(published(&polynomials, NUM_PARTIES), &SESSION_CONTEXT)
+                .expect("an honest key generation combines");
 
         let contributions = [
             polynomials[0].share_for(PartyId(0)),
@@ -697,8 +731,9 @@ mod tests {
     #[should_panic(expected = "the party must be one of the parties of the run")]
     fn panics_on_a_party_outside_the_run() {
         let polynomials = polynomials(THRESHOLD, NUM_PARTIES);
-        let dealings = Dealings::key_generation(published(&polynomials, NUM_PARTIES))
-            .expect("an honest key generation combines");
+        let dealings =
+            Dealings::key_generation(published(&polynomials, NUM_PARTIES), &SESSION_CONTEXT)
+                .expect("an honest key generation combines");
 
         let contributions: Vec<_> = polynomials
             .iter()
@@ -710,8 +745,9 @@ mod tests {
 
     fn key_generation(threshold: u16, num_parties: u16) -> KeyGeneration {
         let polynomials = polynomials(threshold, num_parties);
-        let dealings = Dealings::key_generation(published(&polynomials, num_parties))
-            .expect("an honest key generation combines");
+        let dealings =
+            Dealings::key_generation(published(&polynomials, num_parties), &SESSION_CONTEXT)
+                .expect("an honest key generation combines");
         KeyGeneration {
             public_key: dealings.public_key(),
             shares: shares_of(&dealings, &polynomials, num_parties),
