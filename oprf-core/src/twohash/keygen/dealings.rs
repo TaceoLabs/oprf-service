@@ -33,6 +33,10 @@ struct Sender<C: Ciphersuite> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidDealings {
+    /// The producer count must equal the threshold.
+    #[error("The producer count must equal the threshold")]
+    WrongProducerCount,
+
     /// The commitments have different thresholds.
     #[error("The commitments have different thresholds")]
     ThresholdMismatch,
@@ -96,7 +100,7 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Producers whose wrong shares cancel each other out pass, and the parties end up with the shares they would have got from the right ones.
     ///
     /// # Errors
-    /// If thresholds differ or two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
+    /// If thresholds differ or the producer count differs from the threshold, or two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
     ///
     /// # Panics
     /// If there is no producer, if the producers are not distinct parties, or if the commitments are for differing numbers of parties.
@@ -104,8 +108,11 @@ impl<C: Ciphersuite> Dealings<C> {
         commitments: Vec<(PartyId, Commitments<C>)>,
         registered_public_key: C::Element,
     ) -> Result<Self, InvalidDealings> {
-        let (num_parties, _threshold) =
+        let (num_parties, threshold) =
             parameters(commitments.iter().map(|(_, commitments)| commitments))?;
+        if commitments.len() != usize::from(threshold.get()) {
+            return Err(InvalidDealings::WrongProducerCount);
+        }
         let producers: Vec<PartyId> = commitments.iter().map(|(producer, _)| *producer).collect();
         assert_distinct_parties(&producers, num_parties);
         let weights = lagrange_coefficients::<C>(&producers);
@@ -437,22 +444,24 @@ mod tests {
     }
 
     #[test]
-    fn fewer_producers_than_the_threshold_cannot_reshare() {
-        let before = key_generation(THRESHOLD, NUM_PARTIES);
-        let producers = [PartyId(2)];
-        let polynomials = reshare_polynomials(&before.shares, &producers, THRESHOLD);
-
-        assert_eq!(
-            Dealings::reshare(
-                producer_commitments(&producers, &polynomials, NUM_PARTIES),
-                before.public_key
-            )
-            .err(),
-            Some(InvalidDealings::PublicKeyMismatch),
-            "a single share of a 2 of 3 sharing must not pass for the key"
-        );
+    fn rejects_wrong_producer_count_even_when_the_key_matches() {
+        for constants in [&[7_u64][..], &[8, 9, 10]] {
+            let inputs = constants
+                .iter()
+                .copied()
+                .zip(0..)
+                .map(|(value, id)| (PartyId(id), linear(value, 1).commitments(3)))
+                .collect();
+            assert_eq!(
+                Dealings::reshare(inputs, BabyJubJub::generator() * Scalar::from(7_u64)).err(),
+                Some(InvalidDealings::WrongProducerCount)
+            );
+        }
     }
-
+    fn linear(a: u64, b: u64) -> Polynomial {
+        serde_json::from_value(serde_json::json!([a.to_string(), b.to_string()]))
+            .expect("valid polynomial")
+    }
     #[test]
     fn works_at_the_threshold_extremes() {
         // One producer whose Lagrange coefficient is 1, and every party as producer.
