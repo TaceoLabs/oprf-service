@@ -7,6 +7,7 @@ use std::{fmt::Debug, num::NonZeroU16, str::FromStr};
 
 use ark_babyjubjub::{EdwardsAffine, Fq, Fr};
 use ark_ec::AffineRepr as _;
+use ark_ff::PrimeField as _;
 use ark_serialize::CanonicalSerialize as _;
 use rand::SeedableRng as _;
 use rand_chacha::ChaCha20Rng;
@@ -15,7 +16,6 @@ use serde_json::{Value, json};
 use taceo_oprf_core::{
     PartyId,
     babyjubjub::{BabyJubJub, Point},
-    ciphersuite::Ciphersuite as _,
     ddlog_equality::shamir::DLogShareShamir,
     twohash::keygen::{
         Dealings, ProofOfPossession, SecretPolynomial, ShareContribution, UncheckedCommitments,
@@ -290,7 +290,9 @@ fn challenge(sender: PartyId, constant_term: EdwardsAffine, r: EdwardsAffine) ->
     hasher.update(&sender.into_inner().to_le_bytes());
     hasher.update(&compressed(constant_term));
     hasher.update(&compressed(r));
-    BabyJubJub::scalar_from_xof(&mut hasher.finalize_xof())
+    let mut bytes = [0; 64];
+    hasher.finalize_xof().fill(&mut bytes);
+    Fr::from_le_bytes_mod_order(&bytes)
 }
 
 fn compressed(point: EdwardsAffine) -> Vec<u8> {
