@@ -65,6 +65,10 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
     #[must_use]
     pub fn commitments(&self, num_parties: u16) -> Commitments<C> {
         Commitments {
+            threshold: u16::try_from(self.coefficients.len())
+                .ok()
+                .and_then(NonZeroU16::new)
+                .expect("validated coefficient count"),
             constant_term: C::generator() * self.coefficients[0],
             shares: (0..num_parties)
                 .map(PartyId)
@@ -120,8 +124,8 @@ fn deserialize_coefficients<'de, C: Ciphersuite, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<C::Scalar>, D::Error> {
     let coefficients = Vec::<Coefficient<C>>::deserialize(deserializer)?;
-    if coefficients.is_empty() {
-        return Err(de::Error::invalid_length(0, &"at least one coefficient"));
+    if coefficients.is_empty() || coefficients.len() > usize::from(u16::MAX) {
+        return Err(de::Error::invalid_length(0, &"one to 65535 coefficients"));
     }
     Ok(coefficients
         .iter()

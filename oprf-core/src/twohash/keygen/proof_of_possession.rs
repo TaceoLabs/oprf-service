@@ -225,6 +225,7 @@ mod tests {
             s: s + c * shift,
         };
         let shifted_commitments = Commitments {
+            threshold: commitments.threshold,
             constant_term: commitments.constant_term + BabyJubJub::generator() * shift,
             shares: commitments.shares,
         };

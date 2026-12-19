@@ -33,6 +33,10 @@ struct Sender<C: Ciphersuite> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidDealings {
+    /// The commitments have different thresholds.
+    #[error("The commitments have different thresholds")]
+    ThresholdMismatch,
+
     /// Two parties committed to the same constant term.
     #[error("{first} and {second} committed to the same constant term")]
     DuplicateConstantTerm {
@@ -60,12 +64,13 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Combines the commitments of the parties of a key generation, whose proofs of possession were verified.
     ///
     /// # Errors
-    /// If two parties committed to the same constant term.
+    /// If thresholds differ or two parties committed to the same constant term.
     ///
     /// # Panics
     /// If there is no sender, or if the senders are not exactly the parties the commitments are for.
     pub fn key_generation(commitments: Vec<ProvenCommitments<C>>) -> Result<Self, InvalidDealings> {
-        let num_parties = num_parties(commitments.iter().map(|proven| &proven.commitments));
+        let (num_parties, _threshold) =
+            parameters(commitments.iter().map(|proven| &proven.commitments))?;
         assert!(
             commitments.len() == num_parties,
             "a key generation needs one sender per party"
@@ -91,7 +96,7 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Producers whose wrong shares cancel each other out pass, and the parties end up with the shares they would have got from the right ones.
     ///
     /// # Errors
-    /// If two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
+    /// If thresholds differ or two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
     ///
     /// # Panics
     /// If there is no producer, if the producers are not distinct parties, or if the commitments are for differing numbers of parties.
@@ -99,7 +104,8 @@ impl<C: Ciphersuite> Dealings<C> {
         commitments: Vec<(PartyId, Commitments<C>)>,
         registered_public_key: C::Element,
     ) -> Result<Self, InvalidDealings> {
-        let num_parties = num_parties(commitments.iter().map(|(_, commitments)| commitments));
+        let (num_parties, _threshold) =
+            parameters(commitments.iter().map(|(_, commitments)| commitments))?;
         let producers: Vec<PartyId> = commitments.iter().map(|(producer, _)| *producer).collect();
         assert_distinct_parties(&producers, num_parties);
         let weights = lagrange_coefficients::<C>(&producers);
@@ -185,19 +191,22 @@ impl<C: Ciphersuite> Dealings<C> {
 }
 
 /// The number of parties that all of `commitments` are for.
-fn num_parties<'a, C: Ciphersuite>(
+fn parameters<'a, C: Ciphersuite>(
     mut commitments: impl Iterator<Item = &'a Commitments<C>>,
-) -> usize {
-    let num_parties = commitments
+) -> Result<(usize, std::num::NonZeroU16), InvalidDealings> {
+    let first = commitments
         .next()
-        .expect("there must be at least one sender")
-        .shares
-        .len();
-    assert!(
-        commitments.all(|commitments| commitments.shares.len() == num_parties),
-        "all commitments must be for the same parties"
-    );
-    num_parties
+        .expect("there must be at least one sender");
+    for other in commitments {
+        assert!(
+            first.shares.len() == other.shares.len(),
+            "all commitments must be for the same parties"
+        );
+        if first.threshold != other.threshold {
+            return Err(InvalidDealings::ThresholdMismatch);
+        }
+    }
+    Ok((first.shares.len(), first.threshold))
 }
 
 fn assert_distinct_parties(parties: &[PartyId], num_parties: usize) {
@@ -243,6 +252,27 @@ mod tests {
         shares: Vec<Scalar>,
     }
 
+    #[test]
+    fn rejects_mixed_thresholds() {
+        let mut polys = polynomials(2, 3);
+        polys[0] = Polynomial::random(&mut rand::thread_rng(), non_zero(3));
+        assert_eq!(
+            Dealings::key_generation(published(&polys, 3)).err(),
+            Some(InvalidDealings::ThresholdMismatch)
+        );
+        let mut inputs = producer_commitments(&PRODUCERS, &polys, 3);
+        let wire = serde_json::to_value(&inputs[0].1).expect("valid test data");
+        inputs[0].1 = serde_json::from_value::<
+            crate::twohash::keygen::UncheckedCommitments<BabyJubJub>,
+        >(wire)
+        .expect("valid test data")
+        .check(non_zero(3), 3)
+        .expect("valid test data");
+        assert_eq!(
+            Dealings::reshare(inputs, BabyJubJub::generator()).err(),
+            Some(InvalidDealings::ThresholdMismatch)
+        );
+    }
     #[test]
     fn key_generation_shares_the_sum_of_the_constant_terms() {
         for (threshold, num_parties) in [(THRESHOLD, NUM_PARTIES), (16, 31)] {

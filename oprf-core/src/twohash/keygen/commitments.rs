@@ -13,6 +13,8 @@ use crate::{PartyId, ciphersuite::Ciphersuite, shamir};
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(bound = "")]
 pub struct Commitments<C: Ciphersuite> {
+    #[serde(skip)]
+    pub(super) threshold: NonZeroU16,
     #[serde(serialize_with = "C::serialize_element")]
     pub(super) constant_term: C::Element,
     #[serde(serialize_with = "serialize_elements::<C, _>")]
@@ -95,6 +97,7 @@ impl<C: Ciphersuite> UncheckedCommitments<C> {
         ensure_no_identity::<C>(&points)?;
         ensure_one_polynomial::<C>(&points, threshold, num_parties)?;
         Ok(Commitments {
+            threshold,
             constant_term: self.constant_term,
             shares: self.shares,
         })
