@@ -26,6 +26,7 @@ blake3 = { workspace = true }
 itertools = { workspace = true }
 poseidon2 = { workspace = true, features = ["bn254", "t3", "t4", "t16"] }
 rand.workspace = true
+secrecy = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 subtle = "2"
 thiserror = { workspace = true }
@@ -49,7 +50,7 @@ serde_json = { workspace = true }
 
 [features]
 default = ["server"]
-server = []
+server = ["dep:secrecy"]
 
 [lints]
 workspace = true

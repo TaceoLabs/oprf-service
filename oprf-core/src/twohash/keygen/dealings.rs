@@ -163,7 +163,7 @@ impl<C: Ciphersuite> Dealings<C> {
 
     /// The public key the senders share.
     #[must_use]
-    pub fn public_key(&self) -> C::Element {
+    pub const fn public_key(&self) -> C::Element {
         self.public_key
     }
     fn checked(senders: Vec<Sender<C>>) -> Result<Self, InvalidDealings> {
@@ -233,7 +233,7 @@ impl<C: Ciphersuite> Dealings<C> {
                 .map_err(|InvalidShare| InvalidContribution {
                     sender: sender.party,
                 })?;
-            *share = *share + sender.weight * contribution.0;
+            *share = *share + sender.weight * contribution.scalar();
         }
         Ok(DLogShareShamir::new(*share))
     }

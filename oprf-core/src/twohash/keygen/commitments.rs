@@ -176,7 +176,7 @@ impl<C: Ciphersuite> Commitments<C> {
             .shares
             .get(usize::from(party.into_inner()))
             .ok_or(InvalidShare)?;
-        if C::generator() * contribution.0 == *commitment {
+        if C::generator() * contribution.scalar() == *commitment {
             Ok(())
         } else {
             Err(InvalidShare)

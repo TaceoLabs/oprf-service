@@ -71,9 +71,21 @@ fn encodings_match_golden() {
     let golden = golden();
     let (party, cbor) = (&golden["key_generation"]["parties"][0], &golden["cbor"]);
 
-    assert_wire_encoding::<Polynomial>(&party["polynomial"], &cbor["polynomial"]);
-    assert_wire_encoding::<Proof>(&party["proof_of_possession"], &cbor["proof_of_possession"]);
-    assert_wire_encoding::<Contribution>(&party["contributions"][0], &cbor["contribution"]);
+    assert_wire_encoding::<Polynomial, _>(
+        |v| v.expose_for_serialization(),
+        &party["polynomial"],
+        &cbor["polynomial"],
+    );
+    assert_wire_encoding::<Proof, _>(
+        |v| v,
+        &party["proof_of_possession"],
+        &cbor["proof_of_possession"],
+    );
+    assert_wire_encoding::<Contribution, _>(
+        |v| v.expose_for_serialization(),
+        &party["contributions"][0],
+        &cbor["contribution"],
+    );
     assert_commitments_encoding(&party["commitments"], &cbor["commitments"]);
 }
 
@@ -145,7 +157,7 @@ fn key_generation_run() -> Value {
         .zip(&proofs)
         .map(|(polynomial, proof)| {
             json!({
-                "polynomial": polynomial,
+                "polynomial": polynomial.expose_for_serialization(),
                 "commitments": polynomial.commitments(NUM_PARTIES),
                 "proof_of_possession": proof,
                 "contributions": contributions(polynomial),
@@ -185,7 +197,7 @@ fn reshare_run(key_generation: &Value) -> Value {
         .iter()
         .map(|polynomial| {
             json!({
-                "polynomial": polynomial,
+                "polynomial": polynomial.expose_for_serialization(),
                 "commitments": polynomial.commitments(NUM_PARTIES),
                 "contributions": contributions(polynomial),
             })
@@ -200,8 +212,10 @@ fn reshare_run(key_generation: &Value) -> Value {
 }
 
 /// What `polynomial` hands to each party, in the order of the party ids.
-fn contributions(polynomial: &Polynomial) -> Vec<Contribution> {
-    parties().map(|party| polynomial.share_for(party)).collect()
+fn contributions(polynomial: &Polynomial) -> Vec<Value> {
+    parties()
+        .map(|party| json!(polynomial.share_for(party).expose_for_serialization()))
+        .collect()
 }
 
 /// The share every party combines from the contributions of all senders.
@@ -230,12 +244,16 @@ fn golden_parties(golden: &Value) -> &[Value] {
 }
 
 /// Checks that `json` and `cbor_hex` decode to the same value and that this value encodes back to both.
-fn assert_wire_encoding<T: Serialize + DeserializeOwned>(json: &Value, cbor_hex: &Value) {
+fn assert_wire_encoding<T: DeserializeOwned, S: Serialize>(
+    encode: impl Fn(&T) -> &S,
+    json: &Value,
+    cbor_hex: &Value,
+) {
     let from_cbor: T =
         ciborium::from_reader(from_hex(cbor_hex).as_slice()).expect("can decode golden CBOR");
 
     for decoded in [from_json::<T>(json), from_cbor] {
-        assert_encodes_as(&decoded, json, cbor_hex);
+        assert_encodes_as(encode(&decoded), json, cbor_hex);
     }
 }
 
