@@ -13,6 +13,8 @@ use crate::{PartyId, ciphersuite::Ciphersuite, shamir};
 #[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(bound = "")]
 pub struct Commitments<C: Ciphersuite> {
+    #[serde(skip)]
+    pub(super) threshold: NonZeroU16,
     #[serde(serialize_with = "C::serialize_element")]
     pub(super) constant_term: C::Element,
     #[serde(serialize_with = "serialize_elements::<C, _>")]
@@ -74,7 +76,7 @@ impl<C: Ciphersuite> UncheckedCommitments<C> {
     /// Checks the commitments of a party for a run with `num_parties` parties and the given `threshold`.
     ///
     /// There must be one share commitment per party, no commitment may be the identity, and all commitments must lie on one polynomial of degree at most `threshold - 1`.
-    /// A lower degree passes: it cannot be told apart from an honest polynomial, and it only weakens what the sender itself contributes.
+    /// Individual polynomials may have lower degree. Dealings checks the exact aggregate degree.
     ///
     /// # Errors
     /// If one of these conditions does not hold.
@@ -95,6 +97,7 @@ impl<C: Ciphersuite> UncheckedCommitments<C> {
         ensure_no_identity::<C>(&points)?;
         ensure_one_polynomial::<C>(&points, threshold, num_parties)?;
         Ok(Commitments {
+            threshold,
             constant_term: self.constant_term,
             shares: self.shares,
         })
@@ -146,7 +149,11 @@ fn ensure_one_polynomial<C: Ciphersuite>(
     Ok(())
 }
 
-fn interpolate<C: Ciphersuite>(base: &[u16], base_points: &[C::Element], x: u16) -> C::Element {
+pub(super) fn interpolate<C: Ciphersuite>(
+    base: &[u16],
+    base_points: &[C::Element],
+    x: u16,
+) -> C::Element {
     base.iter()
         .zip(base_points)
         .map(|(&point, &commitment)| {
@@ -169,7 +176,7 @@ impl<C: Ciphersuite> Commitments<C> {
             .shares
             .get(usize::from(party.into_inner()))
             .ok_or(InvalidShare)?;
-        if C::generator() * contribution.0 == *commitment {
+        if C::generator() * contribution.scalar() == *commitment {
             Ok(())
         } else {
             Err(InvalidShare)

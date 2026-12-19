@@ -3,6 +3,7 @@
 use std::{iter, num::NonZeroU16};
 
 use rand::{CryptoRng, Rng};
+use secrecy::{ExposeSecret as _, SecretBox};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use zeroize::ZeroizeOnDrop;
 
@@ -14,9 +15,20 @@ use crate::{PartyId, ciphersuite::Ciphersuite, ddlog_equality::shamir::DLogShare
 /// Party `j` gets `f(j + 1)`, the evaluation at its [`PartyId::evaluation_point`]. Any `threshold` parties can recover the constant term `f(0)` from what they got, fewer learn nothing about it.
 ///
 /// A polynomial is for one session only. Sharing it again with other parameters reveals the constant term.
-#[derive(Serialize, Deserialize, ZeroizeOnDrop)]
+///
+/// ```compile_fail
+/// use taceo_oprf_core::{babyjubjub::BabyJubJub,twohash::keygen::SecretPolynomial};
+/// fn encode(value: &SecretPolynomial<BabyJubJub>) { serde_json::to_string(value).unwrap(); }
+/// ```
+#[derive(Deserialize)]
+#[serde(bound = "", transparent)]
+pub struct SecretPolynomial<C: Ciphersuite>(
+    #[serde(deserialize_with = "Coefficients::<C>::decode")] SecretBox<Coefficients<C>>,
+);
+
+#[derive(Serialize, Deserialize, zeroize::Zeroize)]
 #[serde(transparent, bound = "")]
-pub struct SecretPolynomial<C: Ciphersuite> {
+struct Coefficients<C: Ciphersuite> {
     #[serde(
         serialize_with = "serialize_coefficients::<C, _>",
         deserialize_with = "deserialize_coefficients::<C, _>"
@@ -25,14 +37,25 @@ pub struct SecretPolynomial<C: Ciphersuite> {
 }
 
 /// The evaluation `f(j + 1)` of a party's polynomial, which only party `j` may learn.
-#[derive(Serialize, Deserialize, ZeroizeOnDrop)]
-#[serde(transparent, bound = "")]
+///
+/// ```compile_fail
+/// use taceo_oprf_core::{babyjubjub::BabyJubJub,twohash::keygen::ShareContribution};
+/// fn encode(value: &ShareContribution<BabyJubJub>) { serde_json::to_string(value).unwrap(); }
+/// ```
+#[derive(Deserialize)]
+#[serde(bound = "", transparent)]
 pub struct ShareContribution<C: Ciphersuite>(
+    #[serde(deserialize_with = "Evaluation::<C>::decode")] SecretBox<Evaluation<C>>,
+);
+
+#[derive(Serialize, Deserialize, zeroize::Zeroize)]
+#[serde(transparent, bound = "")]
+struct Evaluation<C: Ciphersuite>(
     #[serde(
         serialize_with = "C::serialize_scalar",
         deserialize_with = "C::deserialize_scalar"
     )]
-    pub(super) C::Scalar,
+    C::Scalar,
 );
 
 #[derive(Serialize, Deserialize, ZeroizeOnDrop)]
@@ -45,6 +68,33 @@ struct Coefficient<C: Ciphersuite>(
     C::Scalar,
 );
 
+impl<C: Ciphersuite> Coefficients<C> {
+    fn decode<'de, D: Deserializer<'de>>(d: D) -> Result<SecretBox<Self>, D::Error> {
+        Ok(SecretBox::new(Box::new(Self::deserialize(d)?)))
+    }
+}
+impl<C: Ciphersuite> SecretPolynomial<C> {
+    /// Exposes the secret for encoding. Protect the resulting bytes.
+    #[must_use]
+    pub fn expose_for_serialization(&self) -> &(impl Serialize + use<C>) {
+        self.0.expose_secret()
+    }
+}
+impl<C: Ciphersuite> Evaluation<C> {
+    fn decode<'de, D: Deserializer<'de>>(d: D) -> Result<SecretBox<Self>, D::Error> {
+        Ok(SecretBox::new(Box::new(Self::deserialize(d)?)))
+    }
+}
+impl<C: Ciphersuite> ShareContribution<C> {
+    pub(super) fn scalar(&self) -> C::Scalar {
+        self.0.expose_secret().0
+    }
+    /// Exposes the secret for encoding. Protect the resulting bytes.
+    #[must_use]
+    pub fn expose_for_serialization(&self) -> &(impl Serialize + use<C>) {
+        self.0.expose_secret()
+    }
+}
 impl<C: Ciphersuite> SecretPolynomial<C> {
     /// Samples the polynomial of a key generation, with a random constant term.
     pub fn random(rng: &mut (impl CryptoRng + Rng), threshold: NonZeroU16) -> Self {
@@ -63,9 +113,16 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
 
     /// Commits to the constant term and to the contribution of each of the `num_parties` parties.
     #[must_use]
+    ///
+    /// # Panics
+    /// If the internal coefficient count is outside the validated threshold range.
     pub fn commitments(&self, num_parties: u16) -> Commitments<C> {
         Commitments {
-            constant_term: C::generator() * self.coefficients[0],
+            threshold: u16::try_from(self.0.expose_secret().coefficients.len())
+                .ok()
+                .and_then(NonZeroU16::new)
+                .expect("validated coefficient count"),
+            constant_term: C::generator() * self.0.expose_secret().coefficients[0],
             shares: (0..num_parties)
                 .map(PartyId)
                 .map(|party| C::generator() * self.evaluate_for(party))
@@ -76,7 +133,9 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
     /// The contribution that goes to `party` and to nobody else.
     #[must_use]
     pub fn share_for(&self, party: PartyId) -> ShareContribution<C> {
-        ShareContribution(self.evaluate_for(party))
+        ShareContribution(SecretBox::new(Box::new(Evaluation(
+            self.evaluate_for(party),
+        ))))
     }
 
     /// Proves knowledge of the constant term, bound to the session with `session_context` and to this party as `sender`.
@@ -88,7 +147,12 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
         sender: PartyId,
         rng: &mut (impl CryptoRng + Rng),
     ) -> ProofOfPossession<C> {
-        ProofOfPossession::prove(self.coefficients[0], session_context, sender, rng)
+        ProofOfPossession::prove(
+            self.0.expose_secret().coefficients[0],
+            session_context,
+            sender,
+            rng,
+        )
     }
 
     fn with_constant_term(
@@ -100,12 +164,12 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
         let coefficients = iter::once(constant_term)
             .chain(iter::repeat_with(|| C::random_scalar(rng)).take(degree))
             .collect();
-        Self { coefficients }
+        Self(SecretBox::new(Box::new(Coefficients { coefficients })))
     }
 
     fn evaluate_for(&self, party: PartyId) -> C::Scalar {
         let evaluation_point = C::scalar_from_u64(u64::from(party.evaluation_point()));
-        shamir::evaluate_poly(&self.coefficients, evaluation_point)
+        shamir::evaluate_poly(&self.0.expose_secret().coefficients, evaluation_point)
     }
 }
 
@@ -120,8 +184,11 @@ fn deserialize_coefficients<'de, C: Ciphersuite, D: Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<C::Scalar>, D::Error> {
     let coefficients = Vec::<Coefficient<C>>::deserialize(deserializer)?;
-    if coefficients.is_empty() {
-        return Err(de::Error::invalid_length(0, &"at least one coefficient"));
+    if coefficients.is_empty() || coefficients.len() > usize::from(u16::MAX) {
+        return Err(de::Error::invalid_length(
+            coefficients.len(),
+            &"one to 65535 coefficients",
+        ));
     }
     Ok(coefficients
         .iter()
@@ -168,7 +235,7 @@ mod tests {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
         let contributions: Vec<_> = (0..NUM_PARTIES)
-            .map(|party| BabyJubJub::generator() * polynomial.share_for(PartyId(party)).0)
+            .map(|party| BabyJubJub::generator() * polynomial.share_for(PartyId(party)).scalar())
             .collect();
 
         assert_eq!(
@@ -246,7 +313,8 @@ mod tests {
     fn survives_a_serde_round_trip() {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
-        let encoded = serde_json::to_string(&polynomial).expect("can serialize");
+        let encoded =
+            serde_json::to_string(polynomial.expose_for_serialization()).expect("can serialize");
         let decoded: Polynomial = serde_json::from_str(&encoded).expect("can deserialize");
 
         assert_eq!(
@@ -271,7 +339,7 @@ mod tests {
             .collect();
         let contributions: Vec<Scalar> = parties
             .iter()
-            .map(|&party| polynomial.share_for(party).0)
+            .map(|&party| polynomial.share_for(party).scalar())
             .collect();
         shamir::reconstruct(
             &contributions,

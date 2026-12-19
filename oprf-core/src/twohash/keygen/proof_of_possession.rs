@@ -32,6 +32,7 @@ pub struct ProofOfPossession<C: Ciphersuite> {
 /// Only [`ProofOfPossession::verify`] creates it.
 #[derive(Debug, PartialEq, Eq)]
 pub struct ProvenCommitments<C: Ciphersuite> {
+    pub(super) session_context: [u8; 32],
     pub(super) sender: PartyId,
     pub(super) commitments: Commitments<C>,
 }
@@ -76,6 +77,7 @@ impl<C: Ciphersuite> ProofOfPossession<C> {
         let c = challenge::<C>(session_context, sender, &commitments.constant_term, &self.r);
         if C::generator() * self.s == self.r + commitments.constant_term * c {
             Ok(ProvenCommitments {
+                session_context: *session_context,
                 sender,
                 commitments,
             })
@@ -125,6 +127,7 @@ mod tests {
                 SENDER
             ),
             Ok(ProvenCommitments {
+                session_context: SESSION_CONTEXT,
                 sender: SENDER,
                 commitments: polynomial.commitments(NUM_PARTIES),
             }),
@@ -225,6 +228,7 @@ mod tests {
             s: s + c * shift,
         };
         let shifted_commitments = Commitments {
+            threshold: commitments.threshold,
             constant_term: commitments.constant_term + BabyJubJub::generator() * shift,
             shares: commitments.shares,
         };

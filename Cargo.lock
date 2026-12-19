@@ -7147,6 +7147,7 @@ dependencies = [
  "itertools 0.15.0",
  "rand 0.8.6",
  "rand_chacha 0.3.1",
+ "secrecy",
  "serde",
  "serde_json",
  "subtle",
