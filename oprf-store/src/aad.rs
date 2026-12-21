@@ -98,7 +98,7 @@ mod tests {
 
     fn ctx() -> AadContext {
         AadContext {
-            party_id: PartyId(0x0B0C),
+            party_id: PartyId::new(0x0B0C).expect("is a party id"),
             threshold: NonZeroU16::new(2).expect("nonzero"),
         }
     }

@@ -328,7 +328,7 @@ mod tests {
 
     fn ctx() -> AadContext {
         AadContext {
-            party_id: PartyId(1),
+            party_id: PartyId::new(1).expect("is a party id"),
             threshold: NonZeroU16::new(2).expect("nonzero"),
         }
     }
@@ -515,7 +515,7 @@ mod tests {
         assert_open_fails("epoch", ctx(), &r);
 
         let mut c = ctx();
-        c.party_id = PartyId(2);
+        c.party_id = PartyId::new(2).expect("is a party id");
         assert_open_fails("party_id", c, &row(Kind::Share(pk)));
     }
 

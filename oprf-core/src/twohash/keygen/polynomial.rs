@@ -73,8 +73,7 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
         );
         Commitments {
             constant_term: C::generator() * self.coefficients[0],
-            shares: (0..num_parties)
-                .map(PartyId)
+            shares: PartyId::all(num_parties)
                 .map(|party| C::generator() * self.evaluate_for(party))
                 .collect(),
         }
@@ -141,7 +140,7 @@ fn deserialize_coefficients<'de, C: Ciphersuite, D: Deserializer<'de>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::babyjubjub::BabyJubJub;
+    use crate::{babyjubjub::BabyJubJub, twohash::keygen::party};
 
     type Polynomial = SecretPolynomial<BabyJubJub>;
     type Scalar = <BabyJubJub as Ciphersuite>::Scalar;
@@ -154,8 +153,7 @@ mod tests {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
         assert_eq!(
-            BabyJubJub::generator()
-                * interpolate_constant_term(&polynomial, &[0, 2, 4].map(PartyId)),
+            BabyJubJub::generator() * interpolate_constant_term(&polynomial, &[0, 2, 4].map(party)),
             polynomial.commitments(NUM_PARTIES).constant_term,
             "threshold many contributions must interpolate to the committed constant term"
         );
@@ -166,7 +164,7 @@ mod tests {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
         assert_ne!(
-            BabyJubJub::generator() * interpolate_constant_term(&polynomial, &[0, 2].map(PartyId)),
+            BabyJubJub::generator() * interpolate_constant_term(&polynomial, &[0, 2].map(party)),
             polynomial.commitments(NUM_PARTIES).constant_term,
             "the polynomial must have degree threshold - 1"
         );
@@ -176,8 +174,8 @@ mod tests {
     fn commits_to_the_contribution_of_every_party() {
         let polynomial = Polynomial::random(&mut rand::thread_rng(), THRESHOLD);
 
-        let contributions: Vec<_> = (0..NUM_PARTIES)
-            .map(|party| BabyJubJub::generator() * polynomial.share_for(PartyId(party)).0)
+        let contributions: Vec<_> = PartyId::all(NUM_PARTIES)
+            .map(|party| BabyJubJub::generator() * polynomial.share_for(party).0)
             .collect();
 
         assert_eq!(
@@ -195,7 +193,7 @@ mod tests {
         let polynomial = Polynomial::reshare(&mut rng, DLogShareShamir::new(share), THRESHOLD);
 
         assert_eq!(
-            interpolate_constant_term(&polynomial, &[1, 3, 4].map(PartyId)),
+            interpolate_constant_term(&polynomial, &[1, 3, 4].map(party)),
             share,
             "the contributions must be a sharing of the current share"
         );

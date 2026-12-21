@@ -288,7 +288,10 @@ fn lagrange_coefficients<C: Ciphersuite>(producers: &[PartyId]) -> Vec<C::Scalar
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{babyjubjub::BabyJubJub, twohash::keygen::SecretPolynomial};
+    use crate::{
+        babyjubjub::BabyJubJub,
+        twohash::keygen::{SecretPolynomial, party},
+    };
 
     type Polynomial = SecretPolynomial<BabyJubJub>;
     type Scalar = <BabyJubJub as Ciphersuite>::Scalar;
@@ -298,7 +301,7 @@ mod tests {
     const THRESHOLD: u16 = 2;
     const NUM_PARTIES: u16 = 3;
     /// Unsorted and not a prefix of the parties.
-    const PRODUCERS: [PartyId; 2] = [PartyId(2), PartyId(0)];
+    const PRODUCERS: [PartyId; 2] = [party(2), party(0)];
 
     /// A finished key generation: what it registered and what every party holds.
     struct KeyGeneration {
@@ -354,7 +357,7 @@ mod tests {
     #[test]
     fn reshare_keeps_the_key_and_replaces_the_shares() {
         let wrapping_producers: Vec<PartyId> =
-            (20..36).map(|producer| PartyId(producer % 31)).collect();
+            (20..36).map(|producer| party(producer % 31)).collect();
         for (threshold, num_parties, producers) in [
             (THRESHOLD, NUM_PARTIES, PRODUCERS.to_vec()),
             (16, 31, wrapping_producers),
@@ -433,8 +436,8 @@ mod tests {
     fn works_at_the_threshold_extremes() {
         // One producer whose Lagrange coefficient is 1, and every party as producer.
         for (threshold, producers) in [
-            (1, vec![PartyId(1)]),
-            (NUM_PARTIES, vec![PartyId(2), PartyId(0), PartyId(1)]),
+            (1, vec![party(1)]),
+            (NUM_PARTIES, vec![party(2), party(0), party(1)]),
         ] {
             let before = key_generation(threshold, NUM_PARTIES);
             let polynomials = reshare_polynomials(&before.shares, &producers, threshold);
@@ -476,8 +479,8 @@ mod tests {
         assert_eq!(
             Dealings::key_generation(published).err(),
             Some(InvalidDealings::DuplicateConstantTerm {
-                first: PartyId(2),
-                second: PartyId(0)
+                first: party(2),
+                second: party(0)
             }),
             "two parties must not commit to the same constant term"
         );
@@ -497,8 +500,8 @@ mod tests {
             )
             .err(),
             Some(InvalidDealings::DuplicateConstantTerm {
-                first: PartyId(2),
-                second: PartyId(0)
+                first: party(2),
+                second: party(0)
             }),
             "two producers must not commit to the same constant term"
         );
@@ -516,13 +519,13 @@ mod tests {
         .expect("an honest reshare combines");
 
         let contributions = [
-            polynomials[0].share_for(PartyId(0)),
-            polynomials[1].share_for(PartyId(1)),
+            polynomials[0].share_for(party(0)),
+            polynomials[1].share_for(party(1)),
         ];
 
         assert_eq!(
-            dealings.combine_shares(PartyId(1), &contributions).err(),
-            Some(InvalidContributions::DoesNotOpenCommitment { sender: PartyId(2) }),
+            dealings.combine_shares(party(1), &contributions).err(),
+            Some(InvalidContributions::DoesNotOpenCommitment { sender: party(2) }),
             "the contribution of producer 2 is the one for party 0, not for party 1"
         );
     }
@@ -534,12 +537,12 @@ mod tests {
             .expect("an honest key generation combines");
 
         let contributions = [
-            polynomials[0].share_for(PartyId(0)),
-            polynomials[1].share_for(PartyId(0)),
+            polynomials[0].share_for(party(0)),
+            polynomials[1].share_for(party(0)),
         ];
 
         assert_eq!(
-            dealings.combine_shares(PartyId(0), &contributions).err(),
+            dealings.combine_shares(party(0), &contributions).err(),
             Some(InvalidContributions::WrongCount {
                 expected: 3,
                 actual: 2
@@ -578,18 +581,18 @@ mod tests {
     #[test]
     fn rejects_a_repeated_sender() {
         let mut published = published(&polynomials(THRESHOLD, NUM_PARTIES), NUM_PARTIES);
-        published[2].sender = PartyId(0);
+        published[2].sender = party(0);
 
         assert_eq!(
             Dealings::key_generation(published).err(),
-            Some(InvalidSenders::Repeated { sender: PartyId(0) }.into()),
+            Some(InvalidSenders::Repeated { sender: party(0) }.into()),
             "a party must not be a sender twice"
         );
     }
 
     #[test]
     fn rejects_a_reshare_without_exactly_threshold_many_producers() {
-        for producers in [vec![PartyId(2)], vec![PartyId(2), PartyId(0), PartyId(1)]] {
+        for producers in [vec![party(2)], vec![party(2), party(0), party(1)]] {
             assert_eq!(
                 reshare_with_producers(&producers).err(),
                 Some(
@@ -608,8 +611,8 @@ mod tests {
     #[test]
     fn rejects_a_repeated_producer() {
         assert_eq!(
-            reshare_with_producers(&[PartyId(2), PartyId(2)]).err(),
-            Some(InvalidSenders::Repeated { sender: PartyId(2) }.into()),
+            reshare_with_producers(&[party(2), party(2)]).err(),
+            Some(InvalidSenders::Repeated { sender: party(2) }.into()),
             "a party must not be a producer twice"
         );
     }
@@ -621,18 +624,14 @@ mod tests {
 
         assert_eq!(
             Dealings::reshare(
-                producer_commitments(
-                    &[PartyId(NUM_PARTIES), PartyId(0)],
-                    &polynomials,
-                    NUM_PARTIES,
-                ),
+                producer_commitments(&[party(NUM_PARTIES), party(0)], &polynomials, NUM_PARTIES,),
                 non_zero(THRESHOLD),
                 before.public_key,
             )
             .err(),
             Some(
                 InvalidSenders::NotAParty {
-                    sender: PartyId(NUM_PARTIES)
+                    sender: party(NUM_PARTIES)
                 }
                 .into()
             ),
@@ -646,8 +645,8 @@ mod tests {
         let before = key_generation(THRESHOLD, NUM_PARTIES);
         let polynomials = reshare_polynomials(&before.shares, &PRODUCERS, THRESHOLD);
         let commitments = vec![
-            (PartyId(2), polynomials[0].commitments(NUM_PARTIES)),
-            (PartyId(0), polynomials[1].commitments(NUM_PARTIES + 1)),
+            (party(2), polynomials[0].commitments(NUM_PARTIES)),
+            (party(0), polynomials[1].commitments(NUM_PARTIES + 1)),
         ];
 
         let _unreachable = Dealings::reshare(commitments, non_zero(THRESHOLD), before.public_key);
@@ -662,10 +661,10 @@ mod tests {
 
         let contributions: Vec<_> = polynomials
             .iter()
-            .map(|polynomial| polynomial.share_for(PartyId(NUM_PARTIES)))
+            .map(|polynomial| polynomial.share_for(party(NUM_PARTIES)))
             .collect();
 
-        let _unreachable = dealings.combine_shares(PartyId(NUM_PARTIES), &contributions);
+        let _unreachable = dealings.combine_shares(party(NUM_PARTIES), &contributions);
     }
 
     fn key_generation(threshold: u16, num_parties: u16) -> KeyGeneration {
@@ -703,7 +702,7 @@ mod tests {
         num_parties: u16,
     ) -> Vec<ProvenCommitments<BabyJubJub>> {
         (0..)
-            .map(PartyId)
+            .map(party)
             .zip(polynomials)
             .map(|(sender, polynomial)| {
                 polynomial
@@ -752,7 +751,7 @@ mod tests {
         num_parties: u16,
     ) -> Vec<Scalar> {
         (0..num_parties)
-            .map(PartyId)
+            .map(party)
             .map(|party| {
                 let contributions: Vec<_> = polynomials
                     .iter()

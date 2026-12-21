@@ -167,11 +167,10 @@ async fn contract_sanity_checks(
         threshold_call.call(),
         num_peers_call.call(),
     );
-    let party_id = PartyId(
-        party_id_contract
-            .context("while loading party id")?
-            .try_into()?,
-    );
+    let party_id: u16 = party_id_contract
+        .context("while loading party id")?
+        .try_into()?;
+    let party_id = PartyId::try_from(party_id)?;
     let threshold_contract = threshold_contract.context("while loading threshold")?;
     let num_peers_contract = num_peers_contract.context("while loading num peers")?;
     eyre::ensure!(

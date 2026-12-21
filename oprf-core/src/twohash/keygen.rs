@@ -14,3 +14,8 @@ pub use commitments::{Commitments, InvalidCommitments, InvalidShare, UncheckedCo
 pub use dealings::{Dealings, InvalidContributions, InvalidDealings, InvalidSenders};
 pub use polynomial::{SecretPolynomial, ShareContribution};
 pub use proof_of_possession::{InvalidProofOfPossession, ProofOfPossession, ProvenCommitments};
+
+#[cfg(test)]
+const fn party(id: u16) -> crate::PartyId {
+    crate::PartyId::new(id).expect("no test uses u16::MAX as party id")
+}

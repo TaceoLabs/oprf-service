@@ -30,13 +30,13 @@ use zeroize::Zeroizing;
 /// The key id of [`wrapper`], reported by [`FailingWrapper`] too.
 static KEY_ID: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| wrapper().key_id().to_owned());
-const PARTY_ID: u16 = 1;
+const PARTY_ID: PartyId = PartyId::new(1).expect("is a party id");
 const THRESHOLD: u16 = 2;
 
 /// The AAD context an envelope manager builds from the seeded `node_information`.
 fn aad_context() -> AadContext {
     AadContext {
-        party_id: PartyId(PARTY_ID),
+        party_id: PARTY_ID,
         threshold: NonZeroU16::new(THRESHOLD).expect("non-zero"),
     }
 }
@@ -177,7 +177,7 @@ async fn insert_node_information(
 async fn insert_test_node_information(connection: &mut PgConnection) -> eyre::Result<()> {
     insert_node_information(
         "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc",
-        i32::from(PARTY_ID),
+        i32::from(PARTY_ID.into_inner()),
         THRESHOLD,
         connection,
     )
@@ -310,7 +310,7 @@ async fn load_node_information_success() -> eyre::Result<()> {
     let (secret_manager, pg, schema) = postgres_secret_manager().await?;
 
     let should_address = "0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc";
-    let should_party_id = PartyId(42);
+    let should_party_id = PartyId::new(42).expect("is a party id");
     let should_threshold = 2;
     let mut conn =
         nodes_common::test_utils::open_pg_connection(&pg.connection_string, &schema).await?;

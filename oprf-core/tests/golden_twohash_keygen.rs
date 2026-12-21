@@ -27,7 +27,7 @@ const RESHARE_SEED: u64 = 43;
 const THRESHOLD: NonZeroU16 = NonZeroU16::new(2).expect("is not zero");
 const NUM_PARTIES: u16 = 3;
 /// Unsorted and not a prefix of the parties.
-const PRODUCERS: [PartyId; 2] = [PartyId(2), PartyId(0)];
+const PRODUCERS: [PartyId; 2] = [party(2), party(0)];
 /// No byte repeats, so a reordered or truncated context gives another challenge.
 const SESSION_CONTEXT: [u8; 32] = [
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
@@ -219,7 +219,11 @@ fn combined_shares(dealings: &Dealings<BabyJubJub>, polynomials: &[Polynomial]) 
 }
 
 fn parties() -> impl Iterator<Item = PartyId> {
-    (0..NUM_PARTIES).map(PartyId)
+    PartyId::all(NUM_PARTIES)
+}
+
+const fn party(id: u16) -> PartyId {
+    PartyId::new(id).expect("no test uses u16::MAX as party id")
 }
 
 fn golden_parties(golden: &Value) -> &[Value] {

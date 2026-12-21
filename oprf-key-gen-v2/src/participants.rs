@@ -68,10 +68,10 @@ impl Participants {
             });
         }
         ensure_distinct_addresses(&peers)?;
-        let own_party_id = (0..num_parties)
+        let own_party_id = PartyId::all(num_parties)
             .zip(&peers)
             .find(|(_, peer)| peer.address == own_address)
-            .map(|(party_id, _)| PartyId::from(party_id))
+            .map(|(party_id, _)| party_id)
             .ok_or(ParticipantsError::OwnWalletNotPinned(own_address))?;
         Ok(Self {
             peers,
@@ -137,7 +137,7 @@ mod tests {
     fn own_party_id_is_the_position_of_the_own_wallet() {
         let participants =
             Participants::new(peers(&[7, 8, 9]), address(8), THRESHOLD).expect("valid peers");
-        assert_eq!(participants.own_party_id(), PartyId(1));
+        assert_eq!(participants.own_party_id().into_inner(), 1);
         assert_eq!(participants.num_parties(), 3);
         assert_eq!(participants.threshold(), THRESHOLD);
     }
@@ -146,7 +146,7 @@ mod tests {
     fn accepts_a_threshold_equal_to_the_number_of_peers() {
         let participants =
             Participants::new(peers(&[7, 8]), address(7), THRESHOLD).expect("2 of 2 is valid");
-        assert_eq!(participants.own_party_id(), PartyId(0));
+        assert_eq!(participants.own_party_id().into_inner(), 0);
     }
 
     #[test]

@@ -265,7 +265,10 @@ impl TestNode {
             secret_manager.clone(),
             started_services.clone(),
             &NodeInformation::new(
-                PartyId(u16::try_from(party_id).expect("party id must be u16")),
+                u16::try_from(party_id)
+                    .ok()
+                    .and_then(PartyId::new)
+                    .expect("must be a party id"),
                 PLACEHOLDER_WALLET_ADDRESS.to_string(),
                 threshold,
             ),
@@ -351,7 +354,7 @@ impl TestNode {
                 .expect("Can deserialize Cbor"),
         };
         assert_eq!(
-            resp.party_id.0,
+            resp.party_id.into_inner(),
             u16::try_from(self.party_id).expect("Fits into u16")
         );
         let should_oprf_public_key = self
