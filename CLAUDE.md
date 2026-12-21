@@ -17,7 +17,7 @@ Threshold verifiable OPRF: service nodes (`oprf-service`), a distributed key gen
 
 - `contracts/` is a git submodule (`oprf-key-registry`). Do not change contracts here. After a submodule bump run `just export-contract-abi` to refresh `oprf/contracts/*.json`.
 - `artifacts/` holds Git LFS proving keys. Never regenerate or modify them.
-- `oprf-key-gen/migrations` are applied on startup. Never edit an existing migration, add a new one.
+- `oprf-store/migrations` are applied on startup. Never edit an existing migration, add a new one.
 - Key shares and wallet private keys are secrets: wrap them in `secrecy` and never log them.
 
 # Verifying work
