@@ -5,7 +5,7 @@ use std::{fmt, ops};
 use ark_babyjubjub::{EdwardsAffine, EdwardsProjective, Fq, Fr};
 use ark_ec::{AffineRepr as _, CurveGroup as _, PrimeGroup as _};
 use ark_ff::{BigInteger as _, Field as _, PrimeField as _, UniformRand as _, Zero as _};
-use ark_serialize::CanonicalSerialize as _;
+use ark_serialize::{CanonicalDeserialize as _, CanonicalSerialize as _};
 use rand::{CryptoRng, Rng};
 use serde::{Deserializer, Serializer};
 
@@ -23,6 +23,7 @@ pub struct BabyJubJub;
 
 impl Ciphersuite for BabyJubJub {
     const NONCE_COMBINER_LABEL: &'static [u8] = b"FROST_2_NONCE_COMBINER";
+    const ELEMENT_LEN: usize = COMPRESSED_POINT_SIZE;
 
     type Scalar = Fr;
     type Element = Point;
@@ -110,6 +111,14 @@ impl Ciphersuite for BabyJubJub {
             .serialize_compressed(bytes.as_mut_slice())
             .expect("a compressed point fits the buffer");
         bytes
+    }
+
+    fn element_from_bytes(bytes: &[u8]) -> Option<Point> {
+        let point = EdwardsAffine::deserialize_compressed_unchecked(bytes).ok()?;
+        let point = Point::try_from(point).ok()?;
+        // Rejects trailing bytes, and the second encoding of a point with x = 0: the bit for the
+        // sign of x has no meaning there.
+        (Self::element_transcript_bytes(&point).as_ref() == bytes).then_some(point)
     }
 
     fn scalar_from_xof(xof: &mut blake3::OutputReader) -> Fr {
@@ -246,6 +255,11 @@ mod tests {
                 point
                     .serialize_compressed(&mut compressed)
                     .expect("can serialize");
+                assert_eq!(
+                    BabyJubJub::element_from_bytes(&compressed),
+                    None,
+                    "the canonical encoding rejects torsion"
+                );
                 let mut cbor = Vec::new();
                 ciborium::into_writer(&ciborium::Value::Bytes(compressed), &mut cbor)
                     .expect("can encode as CBOR");
@@ -261,6 +275,42 @@ mod tests {
                 "hash_to_group must clear the cofactor"
             );
         }
+    }
+
+    #[test]
+    fn decodes_exactly_the_canonical_encoding_of_an_element() {
+        let random = BabyJubJub::generator() * BabyJubJub::random_scalar(&mut rand::thread_rng());
+        for element in [BabyJubJub::generator(), BabyJubJub::identity(), random] {
+            let encoded = BabyJubJub::element_transcript_bytes(&element);
+            let encoded = encoded.as_ref();
+            assert_eq!(encoded.len(), BabyJubJub::ELEMENT_LEN, "encoded length");
+            assert_eq!(
+                BabyJubJub::element_from_bytes(encoded),
+                Some(element),
+                "an element must survive its encoding"
+            );
+
+            let too_long = [encoded, &[0]].concat();
+            for wrong_length in [&encoded[1..], &too_long] {
+                assert_eq!(
+                    BabyJubJub::element_from_bytes(wrong_length),
+                    None,
+                    "an encoding of another length must be rejected"
+                );
+            }
+        }
+
+        // The identity has x = 0, so the bit for the sign of x has no meaning.
+        let identity = BabyJubJub::identity();
+        let mut second_encoding = BabyJubJub::element_transcript_bytes(&identity)
+            .as_ref()
+            .to_vec();
+        second_encoding[BabyJubJub::ELEMENT_LEN - 1] |= 0x80;
+        assert_eq!(
+            BabyJubJub::element_from_bytes(&second_encoding),
+            None,
+            "an element must have one encoding only"
+        );
     }
 
     /// The seven points of order 2, 4 and 8.
