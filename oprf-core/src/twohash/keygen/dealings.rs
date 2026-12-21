@@ -16,6 +16,10 @@ use crate::{ciphersuite::Ciphersuite, ddlog_equality::shamir::DLogShareShamir, s
 ///
 /// They determine the public key, and a party combines the contributions it received into its share with them.
 /// In a key generation every party is a sender. In a reshare the producers are the senders.
+///
+/// With independently sampled honest polynomials, the probability that the
+/// aggregate polynomial has lower degree than intended, the public key is the
+/// identity, or a share is zero is negligible. These cases are not checked.
 #[derive(Debug)]
 pub struct Dealings<C: Ciphersuite> {
     senders: Vec<Sender<C>>,
@@ -58,6 +62,8 @@ pub struct InvalidContribution {
 
 impl<C: Ciphersuite> Dealings<C> {
     /// Combines the commitments of the parties of a key generation, whose proofs of possession were verified.
+    ///
+    /// The caller must verify every proof against the same session context.
     ///
     /// # Errors
     /// If two parties committed to the same constant term.
