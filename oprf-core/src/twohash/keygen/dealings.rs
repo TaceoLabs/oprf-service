@@ -139,6 +139,7 @@ impl<C: Ciphersuite> Dealings<C> {
 
     /// Combines what the `threshold` many producers of a reshare published: one entry per producer, with its party id.
     ///
+    /// The caller must make sure that these are the producers the session designates.
     /// A single producer that does not share its current share makes the reshare fail, because the producers then no longer share `registered_public_key`.
     /// Producers whose wrong shares cancel each other out pass, and the parties end up with the shares they would have got from the right ones.
     ///
