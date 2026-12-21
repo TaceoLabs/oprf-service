@@ -22,6 +22,16 @@ pub enum Kind {
     Share(OprfPublicKey),
     /// Intermediate values of an in-progress key generation.
     Intermediates,
+    /// What a party fixed before it served its round 1 message of a key-gen session.
+    Round1State {
+        /// The session context of the session, which no other session shares.
+        session_context: [u8; 32],
+    },
+    /// The result of a key-gen session as a party signed it, with its pending share.
+    SignedResult {
+        /// The session context of the session, which no other session shares.
+        session_context: [u8; 32],
+    },
 }
 
 /// The deployment-wide values bound into every AAD.
@@ -50,7 +60,8 @@ pub struct RowId {
     pub kind: Kind,
     /// The OPRF key id of the row.
     pub oprf_key_id: OprfKeyId,
-    /// The epoch of the row.
+    /// The epoch of the row. For the state of a key-gen session this is the session id, which
+    /// becomes the epoch of the key when the session is registered.
     pub epoch: ShareEpoch,
 }
 
@@ -58,7 +69,8 @@ impl AadContext {
     /// Builds the AAD for the given row.
     ///
     /// Layout: domain (16) || kind (1) || key id (20, BE) || epoch (4, BE) || party id (2, BE)
-    /// || threshold (2, BE) || public key (64, `Share` only).
+    /// || threshold (2, BE), followed by the public key (64) for `Share` and by the session
+    /// context (32) for `Round1State` and `SignedResult`.
     #[must_use]
     pub fn aad(&self, row: &RowId) -> Vec<u8> {
         let mut aad = Vec::with_capacity(109);
@@ -68,8 +80,12 @@ impl AadContext {
         aad.extend_from_slice(&row.epoch.into_inner().to_be_bytes());
         aad.extend_from_slice(&self.party_id.into_inner().to_be_bytes());
         aad.extend_from_slice(&self.threshold.get().to_be_bytes());
-        if let Kind::Share(pk) = &row.kind {
-            aad.extend_from_slice(&codec::to_bytes(pk));
+        match &row.kind {
+            Kind::PendingShare | Kind::Intermediates => {}
+            Kind::Share(pk) => aad.extend_from_slice(&codec::to_bytes(pk)),
+            Kind::Round1State { session_context } | Kind::SignedResult { session_context } => {
+                aad.extend_from_slice(session_context);
+            }
         }
         aad
     }
@@ -82,6 +98,8 @@ impl Kind {
             Self::PendingShare => 0x01,
             Self::Share(_) => 0x02,
             Self::Intermediates => 0x03,
+            Self::Round1State { .. } => 0x04,
+            Self::SignedResult { .. } => 0x05,
         }
     }
 }
@@ -140,6 +158,27 @@ mod tests {
         assert_eq!(b[16], 0x03, "intermediates kind");
         for i in (0..45).filter(|i| *i != 16) {
             assert_eq!(a[i], b[i], "byte {i} equal");
+        }
+    }
+
+    #[test]
+    fn aad_layout_session_state() {
+        let session_context = [0xC7; 32];
+        let pending = ctx().aad(&row(Kind::PendingShare));
+        for (kind, discriminant) in [
+            (Kind::Round1State { session_context }, 0x04),
+            (Kind::SignedResult { session_context }, 0x05),
+        ] {
+            let aad = ctx().aad(&row(kind));
+            assert_eq!(aad.len(), 77, "{kind:?}: total length");
+            assert_eq!(aad[16], discriminant, "{kind:?}: kind");
+            assert_eq!(&aad[45..77], &session_context, "{kind:?}: session context");
+            for i in (0..45).filter(|i| *i != 16) {
+                assert_eq!(
+                    aad[i], pending[i],
+                    "{kind:?}: byte {i} as for the other kinds"
+                );
+            }
         }
     }
 }
