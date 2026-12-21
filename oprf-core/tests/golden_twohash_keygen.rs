@@ -8,7 +8,7 @@ use std::{fmt::Debug, num::NonZeroU16, str::FromStr};
 use ark_babyjubjub::{EdwardsAffine, Fq, Fr};
 use ark_ec::AffineRepr as _;
 use ark_ff::PrimeField as _;
-use ark_serialize::CanonicalSerialize as _;
+use ark_serialize::{CanonicalDeserialize as _, CanonicalSerialize as _};
 use rand::SeedableRng as _;
 use rand_chacha::ChaCha20Rng;
 use serde::{Serialize, de::DeserializeOwned};
@@ -18,7 +18,7 @@ use taceo_oprf_core::{
     babyjubjub::{BabyJubJub, Point},
     ddlog_equality::shamir::DLogShareShamir,
     twohash::keygen::{
-        Dealings, ProofOfPossession, SecretPolynomial, ShareContribution, UncheckedCommitments,
+        Commitments, Dealings, ProofOfPossession, SecretPolynomial, ShareContribution,
     },
 };
 
@@ -34,11 +34,11 @@ const SESSION_CONTEXT: [u8; 32] = [
     26, 27, 28, 29, 30, 31,
 ];
 const PROOF_OF_POSSESSION_LABEL: &[u8] = b"TACEO-OPRF-TWOHASH-KEYGEN-PROOF-OF-POSSESSION-v1";
+const COMPRESSED_POINT_SIZE: usize = 32;
 
 type Polynomial = SecretPolynomial<BabyJubJub>;
 type Proof = ProofOfPossession<BabyJubJub>;
 type Contribution = ShareContribution<BabyJubJub>;
-type Unchecked = UncheckedCommitments<BabyJubJub>;
 type Share = DLogShareShamir<BabyJubJub>;
 
 #[test]
@@ -74,7 +74,7 @@ fn encodings_match_golden() {
     assert_wire_encoding::<Polynomial>(&party["polynomial"], &cbor["polynomial"]);
     assert_wire_encoding::<Proof>(&party["proof_of_possession"], &cbor["proof_of_possession"]);
     assert_wire_encoding::<Contribution>(&party["contributions"][0], &cbor["contribution"]);
-    assert_commitments_encoding(&party["commitments"], &cbor["commitments"]);
+    assert_commitments_encoding(&party["commitments"], &golden["commitments_bytes"]);
 }
 
 #[test]
@@ -83,9 +83,7 @@ fn golden_proofs_verify() {
 
     for (sender, party) in parties().zip(golden_parties(&golden)) {
         let proof: Proof = from_json(&party["proof_of_possession"]);
-        let commitments = from_json::<Unchecked>(&party["commitments"])
-            .check(THRESHOLD, NUM_PARTIES)
-            .expect("the golden commitments pass the check");
+        let commitments = commitments_from_json(&party["commitments"]);
 
         proof
             .verify(commitments, &SESSION_CONTEXT, sender)
@@ -145,7 +143,7 @@ fn key_generation_run() -> Value {
         .map(|(polynomial, proof)| {
             json!({
                 "polynomial": polynomial,
-                "commitments": polynomial.commitments(NUM_PARTIES),
+                "commitments": commitments_json(&polynomial.commitments(NUM_PARTIES)),
                 "proof_of_possession": proof,
                 "contributions": contributions(polynomial),
             })
@@ -185,7 +183,7 @@ fn reshare_run(key_generation: &Value) -> Value {
         .map(|polynomial| {
             json!({
                 "polynomial": polynomial,
-                "commitments": polynomial.commitments(NUM_PARTIES),
+                "commitments": commitments_json(&polynomial.commitments(NUM_PARTIES)),
                 "contributions": contributions(polynomial),
             })
         })
@@ -242,17 +240,21 @@ fn assert_wire_encoding<T: Serialize + DeserializeOwned>(json: &Value, cbor_hex:
     }
 }
 
-/// The same check for the commitments, which decode unchecked and only encode once they are checked.
-fn assert_commitments_encoding(json: &Value, cbor_hex: &Value) {
-    let from_cbor: Unchecked =
-        ciborium::from_reader(from_hex(cbor_hex).as_slice()).expect("can decode golden CBOR");
+/// Checks that `bytes_hex` decodes to the commitments to the points of `json` and that they encode back to it.
+fn assert_commitments_encoding(json: &Value, bytes_hex: &Value) {
+    let commitments = Commitments::checked_from_bytes(&from_hex(bytes_hex), THRESHOLD, NUM_PARTIES)
+        .expect("the golden commitments pass the check");
 
-    for decoded in [from_json::<Unchecked>(json), from_cbor] {
-        let commitments = decoded
-            .check(THRESHOLD, NUM_PARTIES)
-            .expect("the golden commitments pass the check");
-        assert_encodes_as(&commitments, json, cbor_hex);
-    }
+    assert_eq!(
+        &to_hex(&commitments.to_bytes()),
+        bytes_hex,
+        "the encoding of the commitments must match golden"
+    );
+    assert_eq!(
+        &commitments_json(&commitments),
+        json,
+        "the golden bytes must encode the golden points"
+    );
 }
 
 fn assert_encodes_as(value: &impl Serialize, json: &Value, cbor_hex: &Value) {
@@ -278,6 +280,31 @@ fn challenge(sender: PartyId, constant_term: EdwardsAffine, r: EdwardsAffine) ->
     let mut bytes = [0; 64];
     hasher.finalize_xof().fill(&mut bytes);
     Fr::from_le_bytes_mod_order(&bytes)
+}
+
+/// The points of `commitments`, read from their encoding with arkworks alone.
+fn commitments_json(commitments: &Commitments<BabyJubJub>) -> Value {
+    let points: Vec<Value> = commitments
+        .to_bytes()
+        .chunks(COMPRESSED_POINT_SIZE)
+        .map(|encoded| {
+            let point = EdwardsAffine::deserialize_compressed(encoded)
+                .expect("a commitment is a compressed point");
+            json!([point.x.to_string(), point.y.to_string()])
+        })
+        .collect();
+    json!({ "constant_term": points[0], "shares": points[1..] })
+}
+
+/// The commitments to the points of `json`, which pass the check.
+fn commitments_from_json(json: &Value) -> Commitments<BabyJubJub> {
+    let shares = json["shares"].as_array().expect("the shares are a list");
+    let bytes: Vec<u8> = std::iter::once(&json["constant_term"])
+        .chain(shares)
+        .flat_map(|json| compressed(point(json)))
+        .collect();
+    Commitments::checked_from_bytes(&bytes, THRESHOLD, NUM_PARTIES)
+        .expect("the golden commitments pass the check")
 }
 
 fn compressed(point: EdwardsAffine) -> Vec<u8> {

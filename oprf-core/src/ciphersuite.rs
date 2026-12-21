@@ -13,6 +13,8 @@ use zeroize::Zeroize;
 pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     /// Label of the two-nonce binder hash.
     const NONCE_COMBINER_LABEL: &'static [u8];
+    /// The length of the canonical encoding of an element.
+    const ELEMENT_LEN: usize;
 
     /// An element of the scalar field of the group.
     type Scalar: Copy
@@ -63,8 +65,12 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     /// The scalar `m` with `s = r + m·k`.
     fn challenge_to_scalar(c: &Self::Challenge) -> Self::Scalar;
 
-    /// Canonical encoding absorbed by the transcript hashes.
+    /// Canonical encoding absorbed by the transcript hashes, [`Self::ELEMENT_LEN`] bytes long.
     fn element_transcript_bytes(e: &Self::Element) -> impl AsRef<[u8]>;
+    /// Decodes what [`Self::element_transcript_bytes`] encodes.
+    ///
+    /// `None` for everything else: another length, a point that is not an element of the prime-order group, and any other encoding of an element.
+    fn element_from_bytes(bytes: &[u8]) -> Option<Self::Element>;
     /// Unbiased scalar from the XOF output of a transcript hash.
     fn scalar_from_xof(xof: &mut blake3::OutputReader) -> Self::Scalar;
 
@@ -75,7 +81,7 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     fn serialize_element<S: Serializer>(e: &Self::Element, s: S) -> Result<S::Ok, S::Error>;
     /// Deserializes an element, rejecting everything that does not decode to an element of the prime-order group.
     ///
-    /// This is the only way to obtain an element from untrusted data.
+    /// This and [`Self::element_from_bytes`] are the only ways to obtain an element from untrusted data.
     ///
     /// # Errors
     /// If the encoding is invalid.
