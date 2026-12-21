@@ -18,12 +18,14 @@ config = { workspace = true }
 eyre.workspace = true
 jiff = { workspace = true, features = ["serde"] }
 metrics = { workspace = true }
-nodes-common = { workspace = true, features = ["api", "web3"] }
+nodes-common = { workspace = true, features = ["api", "postgres", "web3"] }
+oprf-store = { package = "taceo-oprf-store", path = "../oprf-store", version = "0.2", features = ["postgres"] }
 oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["chain"] }
 rustls = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
+sqlx = { workspace = true, features = ["postgres", "runtime-tokio", "tls-rustls-aws-lc-rs"] }
 telemetry-batteries = { workspace = true, features = ["metrics-statsd"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "time"] }

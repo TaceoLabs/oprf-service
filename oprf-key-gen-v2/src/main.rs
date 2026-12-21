@@ -15,6 +15,7 @@ use std::{net::SocketAddr, process::ExitCode, time::Duration};
 
 use config::Config;
 use eyre::Context;
+use nodes_common::postgres::PostgresConfig;
 use serde::Deserialize;
 use taceo_oprf_key_gen_v2::config::OprfKeyGenServiceConfig;
 use tokio::task::JoinHandle;
@@ -37,6 +38,9 @@ struct OprfKeyGenConfig {
     /// The OPRF key-gen service config
     #[serde(rename = "service")]
     key_gen_config: OprfKeyGenServiceConfig,
+
+    #[serde(rename = "postgres")]
+    postgres_config: PostgresConfig,
 }
 
 fn default_bind_addr() -> SocketAddr {
@@ -120,10 +124,13 @@ async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
     let (cancellation_token, _) =
         nodes_common::spawn_shutdown_task(nodes_common::default_shutdown_signal());
 
-    let (key_gen_router, reconcile_task) =
-        taceo_oprf_key_gen_v2::start(config.key_gen_config, cancellation_token.clone())
-            .await
-            .context("while initiating key-gen service")?;
+    let (key_gen_router, reconcile_task) = taceo_oprf_key_gen_v2::start(
+        config.key_gen_config,
+        &config.postgres_config,
+        cancellation_token.clone(),
+    )
+    .await
+    .context("while initiating key-gen service")?;
 
     let server = tokio::spawn(serve(
         config.bind_addr,
@@ -177,6 +184,7 @@ async fn await_shutdown(
 mod tests {
     use std::collections::HashMap;
 
+    use secrecy::ExposeSecret as _;
     use taceo_oprf_key_gen_v2::config::BlockTag;
 
     use super::*;
@@ -188,6 +196,8 @@ mod tests {
 
     const REGISTRY: &str = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
 
+    const CONNECTION_STRING: &str = "postgres://key_gen@localhost/oprf";
+
     fn parse_config(extra_vars: &[(&str, &str)]) -> OprfKeyGenConfig {
         let vars: HashMap<String, String> = [
             ("SERVICE__WALLET_PRIVATE_KEY", "0x01"),
@@ -196,6 +206,7 @@ mod tests {
             ("SERVICE__OPRF_KEY_REGISTRY", REGISTRY),
             ("SERVICE__CHAIN_ID", "31337"),
             ("SERVICE__RPC__HTTP_URLS", "http://localhost:8545"),
+            ("POSTGRES__CONNECTION_STRING", CONNECTION_STRING),
         ]
         .iter()
         .chain(extra_vars)
@@ -222,6 +233,16 @@ mod tests {
             config.key_gen_config.session_poll_interval,
             Duration::from_millis(250)
         );
+    }
+
+    #[test]
+    fn postgres_settings_keep_the_env_vars_of_the_contract_assisted_key_gen() {
+        let config = parse_config(&[("POSTGRES__SCHEMA", "key_gen")]);
+        assert_eq!(
+            config.postgres_config.connection_string.expose_secret(),
+            CONNECTION_STRING
+        );
+        assert_eq!(config.postgres_config.schema.to_string(), "key_gen");
     }
 
     #[test]
