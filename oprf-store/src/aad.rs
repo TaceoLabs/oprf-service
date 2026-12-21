@@ -24,17 +24,6 @@ pub enum Kind {
     Intermediates,
 }
 
-impl Kind {
-    /// The byte that identifies this kind in the AAD. Part of the stored-data contract.
-    const fn discriminant(self) -> u8 {
-        match self {
-            Self::PendingShare => 0x01,
-            Self::Share(_) => 0x02,
-            Self::Intermediates => 0x03,
-        }
-    }
-}
-
 /// The deployment-wide values bound into every AAD.
 ///
 /// Nothing here identifies the deployment itself: deployments must not share a KMS key.
@@ -83,6 +72,17 @@ impl AadContext {
             aad.extend_from_slice(&codec::to_bytes(pk));
         }
         aad
+    }
+}
+
+impl Kind {
+    /// The byte that identifies this kind in the AAD. Part of the stored-data contract.
+    const fn discriminant(self) -> u8 {
+        match self {
+            Self::PendingShare => 0x01,
+            Self::Share(_) => 0x02,
+            Self::Intermediates => 0x03,
+        }
     }
 }
 
