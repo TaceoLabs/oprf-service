@@ -129,6 +129,8 @@ fn deserialize_coefficients<'de, C: Ciphersuite, D: Deserializer<'de>>(
     let coefficients = Vec::<Coefficient<C>>::deserialize(deserializer)?;
     if coefficients.is_empty() {
         return Err(de::Error::invalid_length(0, &"at least one coefficient"));
+    } else if coefficients.len() > usize::from(u16::MAX) {
+        return Err(de::Error::invalid_length(0, &"at most 65535 coefficients"));
     }
     Ok(coefficients
         .iter()
@@ -268,6 +270,27 @@ mod tests {
         serde_json::from_str::<Polynomial>("[]")
             .err()
             .expect("a polynomial without coefficients must be rejected");
+    }
+
+    #[test]
+    fn rejects_an_encoding_with_more_coefficients_than_a_threshold_can_be() {
+        let max_len = usize::from(u16::MAX);
+
+        let at_limit = encode_with_coefficients(max_len);
+        serde_json::from_str::<Polynomial>(&at_limit)
+            .expect("the largest possible threshold must be accepted");
+
+        let over_limit = encode_with_coefficients(max_len + 1);
+        serde_json::from_str::<Polynomial>(&over_limit)
+            .err()
+            .expect("more coefficients than the largest threshold must be rejected");
+    }
+
+    fn encode_with_coefficients(len: usize) -> String {
+        let one_coefficient = Polynomial::random(&mut rand::thread_rng(), NonZeroU16::MIN);
+        let encoded = serde_json::to_value(&one_coefficient).expect("can serialize");
+        let coefficient = encoded[0].clone();
+        serde_json::to_string(&vec![coefficient; len]).expect("can serialize")
     }
 
     fn interpolate_constant_term(polynomial: &Polynomial, parties: &[PartyId]) -> Scalar {
