@@ -13,7 +13,7 @@ use alloy::{
     signers::local::{LocalSignerError, PrivateKeySigner},
     transports::TransportError,
 };
-use nodes_common::web3::HttpRpcProviderBuilder;
+use nodes_common::{postgres::PostgresConfig, web3::HttpRpcProviderBuilder};
 use secrecy::ExposeSecret as _;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -25,6 +25,7 @@ use crate::{
 
 mod api;
 pub mod config;
+mod database;
 pub mod metrics;
 mod participants;
 mod reconcile;
@@ -32,6 +33,7 @@ mod registry;
 mod session;
 mod session_context;
 
+pub use database::DatabaseError;
 pub use participants::ParticipantsError;
 pub use registry::RegistryError;
 
@@ -54,9 +56,14 @@ pub enum StartError {
     /// The registry cannot be checked or does not match the pinned configuration.
     #[error(transparent)]
     Registry(#[from] RegistryError),
+
+    /// The database cannot be prepared.
+    #[error(transparent)]
+    Database(#[from] DatabaseError),
 }
 
-/// Checks the configuration against the `OprfKeyRegistry` and starts to follow its sessions.
+/// Checks the configuration against the `OprfKeyRegistry`, prepares the database and starts to
+/// follow the sessions of the registry.
 ///
 /// Returns an `axum::Router` exposing the endpoints of the service, and the task that follows the
 /// registry. The task ends when `cancellation_token` is cancelled, and cancels the token if it
@@ -71,6 +78,7 @@ pub enum StartError {
 /// See [`StartError`].
 pub async fn start(
     config: OprfKeyGenServiceConfig,
+    postgres_config: &PostgresConfig,
     cancellation_token: CancellationToken,
 ) -> Result<(axum::Router, JoinHandle<()>), StartError> {
     tracing::info!("init oprf key-gen service..");
@@ -100,6 +108,8 @@ pub async fn start(
         config.chain_id,
         config.block_tag
     );
+    database::prepare(postgres_config).await?;
+    tracing::info!("the database is migrated");
     let reconciler = Reconciler::new(registry, participants);
     let reconcile_task =
         tokio::spawn(reconciler.run(config.session_poll_interval, cancellation_token));
@@ -143,12 +153,24 @@ mod tests {
         )
     }
 
+    // The wallet private key is rejected before the database is contacted.
+    fn postgres_config() -> PostgresConfig {
+        PostgresConfig::with_default_values(
+            SecretString::from("postgres://localhost:1"),
+            "key_gen".parse().expect("valid schema"),
+        )
+    }
+
     #[tokio::test]
     async fn rejects_invalid_wallet_private_key_without_echoing_it() {
         let invalid = WALLET_PRIVATE_KEY.replace('a', "g");
-        let err = start(config(&invalid), CancellationToken::new())
-            .await
-            .expect_err("invalid key");
+        let err = start(
+            config(&invalid),
+            &postgres_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .expect_err("invalid key");
         assert!(
             matches!(err, StartError::InvalidWalletPrivateKey(_)),
             "unexpected error: {err:?}"
