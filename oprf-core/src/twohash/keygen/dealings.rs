@@ -2,7 +2,7 @@
 
 use std::{num::NonZeroU16, ops::Add};
 
-use itertools::Itertools as _;
+use itertools::{AllEqualValueError, Itertools as _};
 use zeroize::Zeroizing;
 
 use super::{
@@ -37,7 +37,11 @@ struct Sender<C: Ciphersuite> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum InvalidDealings {
-    /// Two parties committed to the same constant term.
+    /// The senders are not the ones the run needs.
+    #[error(transparent)]
+    Senders(#[from] InvalidSenders),
+
+    /// Two senders committed to the same constant term, as when one replays what the other published.
     #[error("{first} and {second} committed to the same constant term")]
     DuplicateConstantTerm {
         /// The sender that comes first.
@@ -51,13 +55,59 @@ pub enum InvalidDealings {
     PublicKeyMismatch,
 }
 
-/// A contribution is not the evaluation its sender committed to for the receiving party.
+/// The reasons a set of senders is not the one a run needs.
+///
+/// They describe the set that was collected, not what a sender published: none of them shows which party misbehaved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the contribution of {sender} does not open its commitment")]
 #[non_exhaustive]
-pub struct InvalidContribution {
-    /// The sender of the contribution.
-    pub sender: PartyId,
+pub enum InvalidSenders {
+    /// There is no sender.
+    #[error("there is no sender")]
+    NoSender,
+
+    /// A key generation does not have one sender per party, or a reshare does not have threshold many producers.
+    #[error("expected {expected} senders, got {actual}")]
+    WrongCount {
+        /// The number of senders the run needs.
+        expected: usize,
+        /// The number of senders.
+        actual: usize,
+    },
+
+    /// A sender is not one of the parties the commitments are for.
+    #[error("{sender} is not a party of the run")]
+    NotAParty {
+        /// The sender outside the run.
+        sender: PartyId,
+    },
+
+    /// A party is a sender more than once.
+    #[error("{sender} is a sender more than once")]
+    Repeated {
+        /// The repeated sender.
+        sender: PartyId,
+    },
+}
+
+/// The reasons the contributions a party got from the senders are rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum InvalidContributions {
+    /// There is not one contribution per sender. This does not show which party misbehaved.
+    #[error("expected one contribution for each of the {expected} senders, got {actual}")]
+    WrongCount {
+        /// The number of senders.
+        expected: usize,
+        /// The number of contributions.
+        actual: usize,
+    },
+
+    /// A contribution is not the evaluation its sender committed to for the receiving party.
+    #[error("the contribution of {sender} does not open its commitment")]
+    DoesNotOpenCommitment {
+        /// The sender of the contribution.
+        sender: PartyId,
+    },
 }
 
 impl<C: Ciphersuite> Dealings<C> {
@@ -66,18 +116,14 @@ impl<C: Ciphersuite> Dealings<C> {
     /// The caller must verify every proof against the same session context.
     ///
     /// # Errors
-    /// If two parties committed to the same constant term.
+    /// If the senders are not exactly the parties the commitments are for, or if two parties committed to the same constant term.
     ///
     /// # Panics
-    /// If there is no sender, if the senders are not exactly the parties the commitments are for.
+    /// If the commitments are for differing numbers of parties.
     pub fn key_generation(commitments: Vec<ProvenCommitments<C>>) -> Result<Self, InvalidDealings> {
-        let num_parties = num_parties(commitments.iter().map(|proven| &proven.commitments));
-        assert!(
-            commitments.len() == num_parties,
-            "a key generation needs one sender per party"
-        );
+        let num_parties = num_parties(commitments.iter().map(|proven| &proven.commitments))?;
         let parties: Vec<PartyId> = commitments.iter().map(|proven| proven.sender).collect();
-        assert_distinct_parties(&parties, num_parties);
+        ensure_senders(&parties, num_parties, num_parties)?;
         let senders = commitments
             .into_iter()
             .map(|proven| Sender {
@@ -97,22 +143,18 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Producers whose wrong shares cancel each other out pass, and the parties end up with the shares they would have got from the right ones.
     ///
     /// # Errors
-    /// If two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
+    /// If the producers are not `threshold` many distinct parties, if two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
     ///
     /// # Panics
-    /// If there are not exactly `threshold` many producers, if the producers are not distinct parties, or if the commitments are for differing numbers of parties.
+    /// If the commitments are for differing numbers of parties.
     pub fn reshare(
         commitments: Vec<(PartyId, Commitments<C>)>,
         threshold: NonZeroU16,
         registered_public_key: C::Element,
     ) -> Result<Self, InvalidDealings> {
-        let num_parties = num_parties(commitments.iter().map(|(_, commitments)| commitments));
-        assert!(
-            commitments.len() == usize::from(threshold.get()),
-            "a reshare needs exactly threshold many producers"
-        );
+        let num_parties = num_parties(commitments.iter().map(|(_, commitments)| commitments))?;
         let producers: Vec<PartyId> = commitments.iter().map(|(producer, _)| *producer).collect();
-        assert_distinct_parties(&producers, num_parties);
+        ensure_senders(&producers, usize::from(threshold.get()), num_parties)?;
         let weights = lagrange_coefficients::<C>(&producers);
         let senders = commitments
             .into_iter()
@@ -143,29 +185,31 @@ impl<C: Ciphersuite> Dealings<C> {
     /// Combines the contributions that `party` got from the senders, in the order of the senders, into its share of the key.
     ///
     /// # Errors
-    /// If a contribution is not the one its sender committed to for `party`.
+    /// If there is not one contribution per sender, or if a contribution is not the one its sender committed to for `party`.
     ///
     /// # Panics
-    /// If there is not one contribution per sender, or if `party` is not one of the parties of the run.
+    /// If `party` is not one of the parties of the run.
     pub fn combine_shares(
         &self,
         party: PartyId,
         contributions: &[ShareContribution<C>],
-    ) -> Result<DLogShareShamir<C>, InvalidContribution> {
-        assert!(
-            contributions.len() == self.senders.len(),
-            "there must be one contribution per sender"
-        );
+    ) -> Result<DLogShareShamir<C>, InvalidContributions> {
         assert!(
             usize::from(party.into_inner()) < self.num_parties(),
             "the party must be one of the parties of the run"
         );
+        if contributions.len() != self.senders.len() {
+            return Err(InvalidContributions::WrongCount {
+                expected: self.senders.len(),
+                actual: contributions.len(),
+            });
+        }
         let mut share = Zeroizing::new(C::scalar_from_u64(0));
         for (sender, contribution) in self.senders.iter().zip(contributions) {
             sender
                 .commitments
                 .verify_share(party, contribution)
-                .map_err(|InvalidShare| InvalidContribution {
+                .map_err(|InvalidShare| InvalidContributions::DoesNotOpenCommitment {
                     sender: sender.party,
                 })?;
             *share = *share + sender.weight * contribution.0;
@@ -197,28 +241,38 @@ impl<C: Ciphersuite> Dealings<C> {
 
 /// The number of parties that all of `commitments` are for.
 fn num_parties<'a, C: Ciphersuite>(
-    mut commitments: impl Iterator<Item = &'a Commitments<C>>,
-) -> usize {
+    commitments: impl Iterator<Item = &'a Commitments<C>>,
+) -> Result<usize, InvalidSenders> {
     let num_parties = commitments
-        .next()
-        .expect("there must be at least one sender")
-        .shares
-        .len();
-    assert!(
-        commitments.all(|commitments| commitments.shares.len() == num_parties),
-        "all commitments must be for the same parties"
-    );
-    num_parties
+        .map(|commitments| commitments.shares.len())
+        .all_equal_value();
+    match num_parties {
+        Ok(num_parties) => Ok(num_parties),
+        Err(AllEqualValueError(None)) => Err(InvalidSenders::NoSender),
+        Err(AllEqualValueError(Some(_))) => panic!("all commitments must be for the same parties"),
+    }
 }
 
-fn assert_distinct_parties(parties: &[PartyId], num_parties: usize) {
-    assert!(
-        parties.iter().all_unique()
-            && parties
-                .iter()
-                .all(|party| usize::from(party.into_inner()) < num_parties),
-        "the senders must be distinct parties"
-    );
+/// Checks that the `senders` are `expected_count` distinct parties of a run with `num_parties` parties.
+fn ensure_senders(
+    senders: &[PartyId],
+    expected_count: usize,
+    num_parties: usize,
+) -> Result<(), InvalidSenders> {
+    if senders.len() != expected_count {
+        return Err(InvalidSenders::WrongCount {
+            expected: expected_count,
+            actual: senders.len(),
+        });
+    }
+    let outside_the_run = |sender: &&PartyId| usize::from(sender.into_inner()) >= num_parties;
+    if let Some(&sender) = senders.iter().find(outside_the_run) {
+        return Err(InvalidSenders::NotAParty { sender });
+    }
+    if let Some(&sender) = senders.iter().duplicates().next() {
+        return Err(InvalidSenders::Repeated { sender });
+    }
+    Ok(())
 }
 
 /// The Lagrange coefficients of the producers, at the evaluation points of their party ids.
@@ -294,29 +348,6 @@ mod tests {
                 * reconstruct(&shares_of(&dealings, &polynomials, NUM_PARTIES), THRESHOLD),
             dealings.public_key(),
             "the order of the senders must not change what the parties share"
-        );
-    }
-
-    #[test]
-    fn rejects_a_repeated_constant_term() {
-        let mut rng = rand::thread_rng();
-        let secret = BabyJubJub::random_scalar(&mut rng);
-        let polynomials = [
-            Polynomial::reshare(&mut rng, DLogShareShamir::new(secret), non_zero(THRESHOLD)),
-            Polynomial::random(&mut rng, non_zero(THRESHOLD)),
-            Polynomial::reshare(&mut rng, DLogShareShamir::new(secret), non_zero(THRESHOLD)),
-        ];
-        let mut published = published(&polynomials, NUM_PARTIES);
-        // Not in the order of the party ids, so the ids in the error must come from the senders.
-        published.reverse();
-
-        assert_eq!(
-            Dealings::key_generation(published).err(),
-            Some(InvalidDealings::DuplicateConstantTerm {
-                first: PartyId(2),
-                second: PartyId(0)
-            }),
-            "two parties must not commit to the same constant term"
         );
     }
 
@@ -399,27 +430,6 @@ mod tests {
     }
 
     #[test]
-    fn rejects_a_repeated_constant_term_in_a_reshare() {
-        let before = key_generation(THRESHOLD, NUM_PARTIES);
-        let same_share = vec![before.shares[0]; usize::from(NUM_PARTIES)];
-        let polynomials = reshare_polynomials(&same_share, &PRODUCERS, THRESHOLD);
-
-        assert_eq!(
-            Dealings::reshare(
-                producer_commitments(&PRODUCERS, &polynomials, NUM_PARTIES),
-                non_zero(THRESHOLD),
-                before.public_key
-            )
-            .err(),
-            Some(InvalidDealings::DuplicateConstantTerm {
-                first: PartyId(2),
-                second: PartyId(0)
-            }),
-            "two producers must not commit to the same constant term"
-        );
-    }
-
-    #[test]
     fn works_at_the_threshold_extremes() {
         // One producer whose Lagrange coefficient is 1, and every party as producer.
         for (threshold, producers) in [
@@ -451,6 +461,50 @@ mod tests {
     }
 
     #[test]
+    fn rejects_a_repeated_constant_term() {
+        let mut rng = rand::thread_rng();
+        let secret = BabyJubJub::random_scalar(&mut rng);
+        let polynomials = [
+            Polynomial::reshare(&mut rng, DLogShareShamir::new(secret), non_zero(THRESHOLD)),
+            Polynomial::random(&mut rng, non_zero(THRESHOLD)),
+            Polynomial::reshare(&mut rng, DLogShareShamir::new(secret), non_zero(THRESHOLD)),
+        ];
+        let mut published = published(&polynomials, NUM_PARTIES);
+        // Not in the order of the party ids, so the ids in the error must come from the senders.
+        published.reverse();
+
+        assert_eq!(
+            Dealings::key_generation(published).err(),
+            Some(InvalidDealings::DuplicateConstantTerm {
+                first: PartyId(2),
+                second: PartyId(0)
+            }),
+            "two parties must not commit to the same constant term"
+        );
+    }
+
+    #[test]
+    fn rejects_a_repeated_constant_term_in_a_reshare() {
+        let before = key_generation(THRESHOLD, NUM_PARTIES);
+        let same_share = vec![before.shares[0]; usize::from(NUM_PARTIES)];
+        let polynomials = reshare_polynomials(&same_share, &PRODUCERS, THRESHOLD);
+
+        assert_eq!(
+            Dealings::reshare(
+                producer_commitments(&PRODUCERS, &polynomials, NUM_PARTIES),
+                non_zero(THRESHOLD),
+                before.public_key
+            )
+            .err(),
+            Some(InvalidDealings::DuplicateConstantTerm {
+                first: PartyId(2),
+                second: PartyId(0)
+            }),
+            "two producers must not commit to the same constant term"
+        );
+    }
+
+    #[test]
     fn names_the_sender_of_a_wrong_contribution() {
         let before = key_generation(THRESHOLD, NUM_PARTIES);
         let polynomials = reshare_polynomials(&before.shares, &PRODUCERS, THRESHOLD);
@@ -468,33 +522,122 @@ mod tests {
 
         assert_eq!(
             dealings.combine_shares(PartyId(1), &contributions).err(),
-            Some(InvalidContribution { sender: PartyId(2) }),
+            Some(InvalidContributions::DoesNotOpenCommitment { sender: PartyId(2) }),
             "the contribution of producer 2 is the one for party 0, not for party 1"
         );
     }
 
     #[test]
-    #[should_panic(expected = "there must be at least one sender")]
-    fn panics_without_senders() {
-        let _unreachable = Dealings::<BabyJubJub>::key_generation(Vec::new());
+    fn rejects_a_wrong_number_of_contributions() {
+        let polynomials = polynomials(THRESHOLD, NUM_PARTIES);
+        let dealings = Dealings::key_generation(published(&polynomials, NUM_PARTIES))
+            .expect("an honest key generation combines");
+
+        let contributions = [
+            polynomials[0].share_for(PartyId(0)),
+            polynomials[1].share_for(PartyId(0)),
+        ];
+
+        assert_eq!(
+            dealings.combine_shares(PartyId(0), &contributions).err(),
+            Some(InvalidContributions::WrongCount {
+                expected: 3,
+                actual: 2
+            }),
+            "a party must not combine a share while the contribution of a sender is missing"
+        );
     }
 
     #[test]
-    #[should_panic(expected = "a key generation needs one sender per party")]
-    fn panics_when_a_sender_is_missing() {
+    fn rejects_a_key_generation_without_senders() {
+        assert_eq!(
+            Dealings::<BabyJubJub>::key_generation(Vec::new()).err(),
+            Some(InvalidSenders::NoSender.into()),
+            "no senders share no key"
+        );
+    }
+
+    #[test]
+    fn rejects_a_key_generation_with_a_missing_sender() {
         let mut published = published(&polynomials(THRESHOLD, NUM_PARTIES), NUM_PARTIES);
         published.pop();
 
-        let _unreachable = Dealings::key_generation(published);
+        assert_eq!(
+            Dealings::key_generation(published).err(),
+            Some(
+                InvalidSenders::WrongCount {
+                    expected: 3,
+                    actual: 2
+                }
+                .into()
+            ),
+            "every party must be a sender of a key generation"
+        );
     }
 
     #[test]
-    #[should_panic(expected = "the senders must be distinct parties")]
-    fn panics_on_a_repeated_sender() {
+    fn rejects_a_repeated_sender() {
         let mut published = published(&polynomials(THRESHOLD, NUM_PARTIES), NUM_PARTIES);
         published[2].sender = PartyId(0);
 
-        let _unreachable = Dealings::key_generation(published);
+        assert_eq!(
+            Dealings::key_generation(published).err(),
+            Some(InvalidSenders::Repeated { sender: PartyId(0) }.into()),
+            "a party must not be a sender twice"
+        );
+    }
+
+    #[test]
+    fn rejects_a_reshare_without_exactly_threshold_many_producers() {
+        for producers in [vec![PartyId(2)], vec![PartyId(2), PartyId(0), PartyId(1)]] {
+            assert_eq!(
+                reshare_with_producers(&producers).err(),
+                Some(
+                    InvalidSenders::WrongCount {
+                        expected: usize::from(THRESHOLD),
+                        actual: producers.len()
+                    }
+                    .into()
+                ),
+                "{} producers must not reshare a key with threshold {THRESHOLD}",
+                producers.len()
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_repeated_producer() {
+        assert_eq!(
+            reshare_with_producers(&[PartyId(2), PartyId(2)]).err(),
+            Some(InvalidSenders::Repeated { sender: PartyId(2) }.into()),
+            "a party must not be a producer twice"
+        );
+    }
+
+    #[test]
+    fn rejects_a_producer_that_is_no_party() {
+        let before = key_generation(THRESHOLD, NUM_PARTIES);
+        let polynomials = reshare_polynomials(&before.shares, &PRODUCERS, THRESHOLD);
+
+        assert_eq!(
+            Dealings::reshare(
+                producer_commitments(
+                    &[PartyId(NUM_PARTIES), PartyId(0)],
+                    &polynomials,
+                    NUM_PARTIES,
+                ),
+                non_zero(THRESHOLD),
+                before.public_key,
+            )
+            .err(),
+            Some(
+                InvalidSenders::NotAParty {
+                    sender: PartyId(NUM_PARTIES)
+                }
+                .into()
+            ),
+            "a producer must be one of the parties the commitments are for"
+        );
     }
 
     #[test]
@@ -508,63 +651,6 @@ mod tests {
         ];
 
         let _unreachable = Dealings::reshare(commitments, non_zero(THRESHOLD), before.public_key);
-    }
-
-    #[test]
-    #[should_panic(expected = "a reshare needs exactly threshold many producers")]
-    fn panics_on_fewer_producers_than_the_threshold() {
-        let _unreachable = reshare_with_producers(&[PartyId(2)]);
-    }
-
-    #[test]
-    #[should_panic(expected = "a reshare needs exactly threshold many producers")]
-    fn panics_on_more_producers_than_the_threshold() {
-        let _unreachable = reshare_with_producers(&[PartyId(2), PartyId(0), PartyId(1)]);
-    }
-
-    #[test]
-    #[should_panic(expected = "the senders must be distinct parties")]
-    fn panics_on_a_repeated_producer() {
-        let before = key_generation(THRESHOLD, NUM_PARTIES);
-        let polynomials = reshare_polynomials(&before.shares, &PRODUCERS, THRESHOLD);
-
-        let _unreachable = Dealings::reshare(
-            producer_commitments(&[PartyId(2), PartyId(2)], &polynomials, NUM_PARTIES),
-            non_zero(THRESHOLD),
-            before.public_key,
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "the senders must be distinct parties")]
-    fn panics_on_a_producer_that_is_no_party() {
-        let before = key_generation(THRESHOLD, NUM_PARTIES);
-        let polynomials = reshare_polynomials(&before.shares, &PRODUCERS, THRESHOLD);
-
-        let _unreachable = Dealings::reshare(
-            producer_commitments(
-                &[PartyId(NUM_PARTIES), PartyId(0)],
-                &polynomials,
-                NUM_PARTIES,
-            ),
-            non_zero(THRESHOLD),
-            before.public_key,
-        );
-    }
-
-    #[test]
-    #[should_panic(expected = "there must be one contribution per sender")]
-    fn panics_on_a_wrong_number_of_contributions() {
-        let polynomials = polynomials(THRESHOLD, NUM_PARTIES);
-        let dealings = Dealings::key_generation(published(&polynomials, NUM_PARTIES))
-            .expect("an honest key generation combines");
-
-        let contributions = [
-            polynomials[0].share_for(PartyId(0)),
-            polynomials[1].share_for(PartyId(0)),
-        ];
-
-        let _unreachable = dealings.combine_shares(PartyId(0), &contributions);
     }
 
     #[test]
