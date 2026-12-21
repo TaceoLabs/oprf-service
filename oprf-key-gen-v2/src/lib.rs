@@ -14,6 +14,7 @@ use alloy::{
     transports::TransportError,
 };
 use nodes_common::{postgres::PostgresConfig, web3::HttpRpcProviderBuilder};
+use oprf_types::service::NodeInformation;
 use secrecy::ExposeSecret as _;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -65,6 +66,9 @@ pub enum StartError {
 /// Checks the configuration against the `OprfKeyRegistry`, prepares the database and starts to
 /// follow the sessions of the registry.
 ///
+/// The database is only touched once the registry confirmed the pinned peers and threshold: the
+/// `oprf-service` of this party takes its party id and threshold from there.
+///
 /// Returns an `axum::Router` exposing the endpoints of the service, and the task that follows the
 /// registry. The task ends when `cancellation_token` is cancelled, and cancels the token if it
 /// ends for another reason.
@@ -108,8 +112,13 @@ pub async fn start(
         config.chain_id,
         config.block_tag
     );
-    database::prepare(postgres_config).await?;
-    tracing::info!("the database is migrated");
+    let node_information = NodeInformation::new(
+        participants.own_party_id(),
+        wallet_address.to_string(),
+        participants.threshold(),
+    );
+    database::prepare(postgres_config, &node_information).await?;
+    tracing::info!("the database is migrated and holds the node information");
     let reconciler = Reconciler::new(registry, participants);
     let reconcile_task =
         tokio::spawn(reconciler.run(config.session_poll_interval, cancellation_token));

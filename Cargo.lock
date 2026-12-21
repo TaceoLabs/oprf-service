@@ -7370,6 +7370,7 @@ dependencies = [
  "taceo-oprf-key-gen",
  "taceo-oprf-key-gen-v2",
  "taceo-oprf-store",
+ "taceo-oprf-types",
  "tokio",
  "tokio-util",
  "tungstenite",
