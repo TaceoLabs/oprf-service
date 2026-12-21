@@ -2,6 +2,73 @@
 
 ## [Unreleased]
 
+## [0.7.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-core-v0.6.5...taceo-oprf-core-v0.7.0)
+
+### ⛰️ Features
+
+
+- *(core)* Give PartyId its evaluation point - ([b9dbfef](https://github.com/TaceoLabs/oprf-service/commit/b9dbfefefc1f33dcdda674f320ecf67306e6ce81))
+- *(core)* Combine key-gen contributions - ([509fba8](https://github.com/TaceoLabs/oprf-service/commit/509fba898561c523835be2753ff5dd8643ef9759))
+- *(core)* Let a verified proof of possession yield proven commitments - ([b89116d](https://github.com/TaceoLabs/oprf-service/commit/b89116d15e0998c24d826c6a32ec6417c60006ea))
+- *(core)* Add the key-gen proof of possession - ([5c3602e](https://github.com/TaceoLabs/oprf-service/commit/5c3602e6091f181e816235036ba8259df8af23c1))
+- *(core)* Check received key-gen commitments - ([882e24b](https://github.com/TaceoLabs/oprf-service/commit/882e24b757b8b68327e77fa749215423702d1624))
+- *(core)* Add the TwoHashDH key-gen polynomial and commitments - ([d2a2520](https://github.com/TaceoLabs/oprf-service/commit/d2a25208281fcc0c2dc90012ce547e637c31d714))
+- *(core)* [**breaking**] Remove the additive sharing variant - ([209a994](https://github.com/TaceoLabs/oprf-service/commit/209a9948468655561ae5d29600be062f5741a969))
+- *(core)* [**breaking**] Make the distributed DLog equality proof generic over the ciphersuite - ([81296e5](https://github.com/TaceoLabs/oprf-service/commit/81296e593c5504437bc22e81bcf8a56d09992d17))
+- *(core)* [**breaking**] Make the DLog equality proof generic over the ciphersuite - ([120b287](https://github.com/TaceoLabs/oprf-service/commit/120b287faa5d2481f57aa4bf6bb0ab3a059b7baf))
+- *(core)* [**breaking**] Make the OPRF client and server generic over the ciphersuite - ([5b4e182](https://github.com/TaceoLabs/oprf-service/commit/5b4e18209867c5a7cbc19bbd3dc814805ed0f7d3))
+- *(core)* [**breaking**] Add the BabyJubJub ciphersuite - ([edfaa13](https://github.com/TaceoLabs/oprf-service/commit/edfaa136e2b9e7b8632ffeb37fce9acd5c222e1f))
+- *(core)* Add the Ciphersuite trait - ([b8c7236](https://github.com/TaceoLabs/oprf-service/commit/b8c72369734ce1e29c1e7ef47892ae31cb2b91af))
+
+### 🐛 Bug Fixes
+
+
+- *(core)* Reject secret polynomials with more coefficients than a threshold allows - ([b817fc5](https://github.com/TaceoLabs/oprf-service/commit/b817fc55d2f750549be8f59af876a6983f048cb6))
+- *(core)* Return errors for a wrong set of senders - ([bdededc](https://github.com/TaceoLabs/oprf-service/commit/bdededc8412d1040cf5d4b07837fd2e96f0233df))
+- *(core)* Require exactly threshold reshare producers - ([6eb533c](https://github.com/TaceoLabs/oprf-service/commit/6eb533cc122a1d26a351a1fff6c534b27f311acb))
+- *(core)* Refuse to commit for fewer parties than the threshold - ([de3b0ab](https://github.com/TaceoLabs/oprf-service/commit/de3b0abb440a2a0a2400880e20a787e1091ec20c))
+- *(core)* Show Point in affine form in Debug output - ([d5eb113](https://github.com/TaceoLabs/oprf-service/commit/d5eb113436358a851e7955287926a03e61f0e7a5))
+
+### 🚜 Refactor
+
+
+- *(core)* Take party ids as PartyId in the key-gen - ([51dd511](https://github.com/TaceoLabs/oprf-service/commit/51dd511593b3d3ae3679d8cc3c83af3c18c71b51))
+- *(core)* Compute Lagrange coefficients at an arbitrary point - ([7e76584](https://github.com/TaceoLabs/oprf-service/commit/7e765843d38dc93df9b7ac18bc9aab5e2b201ba2))
+- *(core)* Mark InvalidPoint non-exhaustive instead of allowing the lint - ([2df1284](https://github.com/TaceoLabs/oprf-service/commit/2df12848e1ecac7c9add86d8b9d3f8c7925a88f0))
+- *(core)* Keep Eq on the generic OPRF and proof types - ([0b5aec8](https://github.com/TaceoLabs/oprf-service/commit/0b5aec8ca41715ea6065036e495b2becbf0918b0))
+- *(core)* Keep keygen on the concrete BabyJubJub types - ([8a161c4](https://github.com/TaceoLabs/oprf-service/commit/8a161c49505ac01e685a3d0c2825aba8108bb2c0))
+- *(core)* [**breaking**] Bind the Lagrange helpers on the ciphersuite - ([089781c](https://github.com/TaceoLabs/oprf-service/commit/089781cabcb53668479b012c6af077c4ac1990ba))
+- *(core,types)* Move PartyId into oprf-core - ([871bdc9](https://github.com/TaceoLabs/oprf-service/commit/871bdc9ad3803ee1a2a874622cac2fb93b645867))
+- Deny missing_docs through the workspace lints - ([f4a49f8](https://github.com/TaceoLabs/oprf-service/commit/f4a49f82df293e1f853206184e4821da0e22e777))
+
+### 📚 Documentation
+
+
+- *(core)* State what the dealings leave unchecked - ([dea30f3](https://github.com/TaceoLabs/oprf-service/commit/dea30f36c374578671535c9a07def5ee272b3a75))
+- *(core)* Describe the transcript helpers of the ciphersuite generally - ([a4e282b](https://github.com/TaceoLabs/oprf-service/commit/a4e282b5ec87324778fae42544a81a7e112c15f0))
+- *(core)* Correct the panic docs of the Lagrange helpers - ([391c8a6](https://github.com/TaceoLabs/oprf-service/commit/391c8a60f8cc02e695d7ef67be056a7ad3f0bed5))
+- *(core)* Name the Shamir wrappers as the only users of the base DLog types - ([e3088ba](https://github.com/TaceoLabs/oprf-service/commit/e3088bac8d428988c9a21fdcc00991475de8d44c))
+- Add reminder to validate length deser from other parties commitments - ([03a453d](https://github.com/TaceoLabs/oprf-service/commit/03a453d1e3047d00ea4e661f9ae27029f2279ba9))
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### 🧪 Testing
+
+
+- *(core)* Independently derive the golden proof challenge - ([bf2347e](https://github.com/TaceoLabs/oprf-service/commit/bf2347eee35e2962c0ba0b4f727782c1b344a712))
+- *(core)* Pin the key-gen transcript, wire and storage bytes - ([4cb3ac8](https://github.com/TaceoLabs/oprf-service/commit/4cb3ac879960fa4e863808fd16f6ac4ce1a1c22d))
+- *(core)* Check that no Point constructor yields a torsion component - ([9f911eb](https://github.com/TaceoLabs/oprf-service/commit/9f911ebb64ad2cc014c5deed85a26d44a37260fc))
+- *(core)* Check that the Point conversion rejects invalid points - ([7a3468f](https://github.com/TaceoLabs/oprf-service/commit/7a3468f5ef807d9247d1f7eb7a5bbf7715db9371))
+- *(core)* Pin share encryption and name the run's public values - ([483d48f](https://github.com/TaceoLabs/oprf-service/commit/483d48f56ce722dca6f7c586687da078bb8439f7))
+- *(core)* Pin BabyJubJub transcript, wire and storage bytes - ([2b80a7f](https://github.com/TaceoLabs/oprf-service/commit/2b80a7f84c6cb3f30a2c1784d964199eabb6e186))
+
+### ⚙️ Miscellaneous Tasks
+
+
+- *(core)* Mark the contract-assisted keygen module for removal - ([811350b](https://github.com/TaceoLabs/oprf-service/commit/811350bb8637e9c7e6458a7ebb71d87cfc5852a0))
+- *(key-gen-v2)* Wire the crate into lint, release-plz and README - ([0b4834f](https://github.com/TaceoLabs/oprf-service/commit/0b4834f9dea84dc8f013f41fb57585b4860daa7c))
+- Install the contract dependencies with soldeer - ([7ebd096](https://github.com/TaceoLabs/oprf-service/commit/7ebd0966034ca1973a16de92f88d20c46513fb75))
+
+
 ## [0.6.5](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-core-v0.6.4...taceo-oprf-core-v0.6.5)
 
 ### 🚜 Refactor

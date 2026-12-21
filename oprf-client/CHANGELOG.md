@@ -2,6 +2,44 @@
 
 ## [Unreleased]
 
+## [0.11.0](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-client-v0.10.9...taceo-oprf-client-v0.11.0)
+
+### 🐛 Bug Fixes
+
+
+- *(client)* Skip a node whose party id has no share index - ([29fd237](https://github.com/TaceoLabs/oprf-service/commit/29fd2370210b14be8ba6bc95d851e3ed7261bd0b))
+
+### 🚜 Refactor
+
+
+- *(client)* [**breaking**] Return a struct from distributed_oprf_core - ([1eb8004](https://github.com/TaceoLabs/oprf-service/commit/1eb8004ca57aa7fe0cf36cf00f223f70bdc0790f))
+- *(client)* [**breaking**] Use the ciphersuite for the output hash and the proof verification - ([42e3fd9](https://github.com/TaceoLabs/oprf-service/commit/42e3fd935b01aea1321b7cdc5e0e957233216e14))
+- *(core)* [**breaking**] Bind the Lagrange helpers on the ciphersuite - ([089781c](https://github.com/TaceoLabs/oprf-service/commit/089781cabcb53668479b012c6af077c4ac1990ba))
+- *(service,client)* Take the evaluation point from PartyId - ([ddb6e9f](https://github.com/TaceoLabs/oprf-service/commit/ddb6e9f1b90ddeccc657038e7dd623be3b42cd54))
+- Deny missing_docs through the workspace lints - ([f4a49f8](https://github.com/TaceoLabs/oprf-service/commit/f4a49f82df293e1f853206184e4821da0e22e777))
+
+### 🏗️ Build
+
+
+- Pin min requiered version for PartyId move - ([1a13e54](https://github.com/TaceoLabs/oprf-service/commit/1a13e546cf78de2f0f44983d2f44cd8bf8a208c7))
+
+### 📚 Documentation
+
+
+- Mention the ciphersuite abstraction - ([edf3c85](https://github.com/TaceoLabs/oprf-service/commit/edf3c85be6ba80beb2c460b8b2b1ce0ad5b07301))
+
+### 🧪 Testing
+
+
+- *(client)* Check the output hash against core's finalize_query - ([efeab76](https://github.com/TaceoLabs/oprf-service/commit/efeab76778710f536499b5aca75d9025aace1f0c))
+
+### ⚙️ Miscellaneous Tasks
+
+
+- *(key-gen-v2)* Wire the crate into lint, release-plz and README - ([0b4834f](https://github.com/TaceoLabs/oprf-service/commit/0b4834f9dea84dc8f013f41fb57585b4860daa7c))
+- Install the contract dependencies with soldeer - ([7ebd096](https://github.com/TaceoLabs/oprf-service/commit/7ebd0966034ca1973a16de92f88d20c46513fb75))
+
+
 ## [0.10.9](https://github.com/TaceoLabs/oprf-service/compare/taceo-oprf-client-v0.10.8...taceo-oprf-client-v0.10.9)
 
 ### 🚜 Refactor
