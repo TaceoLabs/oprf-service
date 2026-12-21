@@ -10,6 +10,9 @@ use taceo_oprf_store::MIGRATOR;
 /// Last migration version before the storage format migration.
 const PRE_CHANGE: i64 = 20_260_526_111_425;
 
+/// Last migration version before the key-gen sessions table.
+const PRE_KEY_GEN_SESSIONS: i64 = 20_261_118_000_000;
+
 /// Returns the container handle too; the container stops once the last handle is dropped.
 async fn fresh_connection() -> eyre::Result<(Arc<SharedPostgres>, PgConnection)> {
     let pg = nodes_common::test_utils::shared_postgres_testcontainer().await?;
@@ -63,6 +66,25 @@ async fn insert_old_keygen(
     .bind(id)
     .bind(pending_epoch)
     .bind(intermediates)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
+/// Inserts a `direct` key-gen session that holds both states.
+async fn insert_key_gen_session(
+    connection: &mut PgConnection,
+    session_id: i64,
+) -> eyre::Result<()> {
+    sqlx::query(
+        "INSERT INTO key_gen_sessions \
+         (session_id, oprf_key_id, round1_state, signed_result, storage_format) \
+         VALUES ($1, $2, $3, $4, 'direct')",
+    )
+    .bind(session_id)
+    .bind(&[1_u8][..])
+    .bind(&[2_u8, 3][..])
+    .bind(&[4_u8, 5][..])
     .execute(connection)
     .await?;
     Ok(())
@@ -285,6 +307,7 @@ async fn format_check_rejects_unknown_value() -> eyre::Result<()> {
     let (_pg, mut connection) = migrated_connection().await?;
     insert_old_share(&mut connection, &[1], &[1, 2], 1, &[3, 4]).await?;
     insert_old_keygen(&mut connection, &[2], 2, &[5, 6]).await?;
+    insert_key_gen_session(&mut connection, 3).await?;
 
     for (table, constraint) in [
         ("shares", "shares_storage_format_check"),
@@ -292,6 +315,7 @@ async fn format_check_rejects_unknown_value() -> eyre::Result<()> {
             "in_progress_keygens",
             "in_progress_keygens_storage_format_check",
         ),
+        ("key_gen_sessions", "key_gen_sessions_storage_format_check"),
     ] {
         let result = sqlx::query(sqlx::AssertSqlSafe(format!(
             "UPDATE {table} SET storage_format = 'bogus'"
@@ -339,6 +363,7 @@ async fn data_key_must_match_format() -> eyre::Result<()> {
     let data_key = insert_data_key(&mut connection).await?;
     insert_old_share(&mut connection, &[1], &[1, 2], 1, &[3, 4]).await?;
     insert_old_keygen(&mut connection, &[2], 2, &[5, 6]).await?;
+    insert_key_gen_session(&mut connection, 3).await?;
 
     check_data_key_rules(
         &mut connection,
@@ -354,6 +379,14 @@ async fn data_key_must_match_format() -> eyre::Result<()> {
         "in_progress_keygens",
         "in_progress_keygens_data_key_matches_format",
         "in_progress_keygens_data_key_id_fkey",
+    )
+    .await?;
+    check_data_key_rules(
+        &mut connection,
+        &data_key,
+        "key_gen_sessions",
+        "key_gen_sessions_data_key_matches_format",
+        "key_gen_sessions_data_key_id_fkey",
     )
     .await
 }
@@ -560,6 +593,96 @@ async fn down_migration_refused_with_data_key_only() -> eyre::Result<()> {
     insert_data_key(&mut connection).await?;
 
     assert_down_migration_refused(&mut connection, 0, 1).await
+}
+
+#[tokio::test]
+async fn key_gen_session_needs_state() -> eyre::Result<()> {
+    let (_pg, mut connection) = migrated_connection().await?;
+    let insert = "INSERT INTO key_gen_sessions \
+         (session_id, oprf_key_id, round1_state, signed_result, storage_format) \
+         VALUES ($1, '\\x01'::bytea, $2, $3, 'direct')";
+    let state = Some(&[7_u8][..]);
+
+    for (session_id, round1_state, signed_result) in [(1_i64, state, None), (2, None, state)] {
+        sqlx::query(insert)
+            .bind(session_id)
+            .bind(round1_state)
+            .bind(signed_result)
+            .execute(&mut connection)
+            .await?;
+    }
+    let result = sqlx::query(insert)
+        .bind(3_i64)
+        .bind(None::<&[u8]>)
+        .bind(None::<&[u8]>)
+        .execute(&mut connection)
+        .await;
+
+    assert_eq!(
+        violation(result),
+        (
+            ErrorKind::CheckViolation,
+            Some("key_gen_sessions_has_state".to_owned())
+        ),
+        "a session without any state must be rejected"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn key_gen_session_has_one_row_per_session_id() -> eyre::Result<()> {
+    let (_pg, mut connection) = migrated_connection().await?;
+    insert_key_gen_session(&mut connection, 7).await?;
+
+    let result = sqlx::query(
+        "INSERT INTO key_gen_sessions (session_id, oprf_key_id, round1_state, storage_format) \
+         VALUES (7, '\\x02'::bytea, '\\x09'::bytea, 'direct')",
+    )
+    .execute(&mut connection)
+    .await;
+
+    assert_eq!(
+        violation(result),
+        (
+            ErrorKind::UniqueViolation,
+            Some("key_gen_sessions_pkey".to_owned())
+        ),
+        "a second round 1 state for a session must be rejected"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn down_migration_refused_with_key_gen_session() -> eyre::Result<()> {
+    let (_pg, mut connection) = migrated_connection().await?;
+    insert_key_gen_session(&mut connection, 7).await?;
+
+    let err = MIGRATOR
+        .undo(&mut connection, PRE_KEY_GEN_SESSIONS)
+        .await
+        .expect_err("down migration must be refused");
+    assert!(
+        err.to_string().contains("refusing to undo"),
+        "down migration must fail with the guard message, got {err}"
+    );
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM key_gen_sessions")
+        .fetch_one(&mut connection)
+        .await?;
+    assert_eq!(sessions, 1, "the session state is kept");
+
+    sqlx::query("DELETE FROM key_gen_sessions")
+        .execute(&mut connection)
+        .await?;
+    MIGRATOR.undo(&mut connection, PRE_KEY_GEN_SESSIONS).await?;
+    assert!(
+        !table_exists(&mut connection, "key_gen_sessions").await?,
+        "the empty table is dropped"
+    );
+    assert!(
+        table_exists(&mut connection, "data_keys").await?,
+        "earlier migrations stay applied"
+    );
+    Ok(())
 }
 
 #[test]
