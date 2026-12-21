@@ -264,7 +264,7 @@ mod postgres {
             StorageCrypto::new(
                 allowed,
                 AadContext {
-                    party_id: PartyId(1),
+                    party_id: PartyId::new(1).expect("is a party id"),
                     threshold: NonZeroU16::new(2).expect("nonzero"),
                 },
                 deks,

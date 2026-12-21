@@ -182,10 +182,6 @@ pub async fn init_sessions<OprfRequestAuth: Clone + Serialize + 'static>(
                     .or_insert_with(|| OprfSessions::with_capacity(epoch, threshold));
                 tracing::debug!("received session for epoch: {epoch}");
                 let service = session.service.clone();
-                if resp.party_id.into_inner() == u16::MAX {
-                    tracing::warn!("{service} sent a Party ID without a share index!");
-                    continue;
-                }
                 if let Err(duplicate_service) = epoch_session.push(session, resp) {
                     tracing::warn!("{duplicate_service} and {service} send same Party ID!");
                     continue;
@@ -311,12 +307,29 @@ mod tests {
                 &mut rand::thread_rng(),
             )
             .1,
-            party_id: PartyId::from(id),
+            party_id: PartyId::new(id).expect("is a party id"),
             oprf_pub_key_with_epoch: OprfPublicKeyWithEpoch {
                 key: OprfPublicKey::from(rand::random::<ark_babyjubjub::EdwardsAffine>()),
                 epoch: ShareEpoch::default(),
             },
         }
+    }
+
+    #[test]
+    fn a_response_with_the_party_id_u16_max_does_not_decode() {
+        let with_party_id = |id: u16| {
+            let mut response = ciborium::Value::serialized(&oprf_response_with_party_id(0))
+                .expect("can encode a response");
+            for (name, value) in response.as_map_mut().expect("a response is a map") {
+                if name.as_text() == Some("party_id") {
+                    *value = ciborium::Value::from(id);
+                }
+            }
+            response.deserialized::<OprfResponse>()
+        };
+
+        with_party_id(u16::MAX - 1).expect("the largest party id decodes");
+        with_party_id(u16::MAX).expect_err("u16::MAX is not a party id");
     }
 
     #[tokio::test]

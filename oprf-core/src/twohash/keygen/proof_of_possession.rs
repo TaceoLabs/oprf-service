@@ -105,13 +105,16 @@ mod tests {
     use std::num::NonZeroU16;
 
     use super::*;
-    use crate::{babyjubjub::BabyJubJub, twohash::keygen::SecretPolynomial};
+    use crate::{
+        babyjubjub::BabyJubJub,
+        twohash::keygen::{SecretPolynomial, party},
+    };
 
     type Polynomial = SecretPolynomial<BabyJubJub>;
     type Proof = ProofOfPossession<BabyJubJub>;
 
     const SESSION_CONTEXT: [u8; 32] = [7; 32];
-    const SENDER: PartyId = PartyId(1);
+    const SENDER: PartyId = party(1);
     const NUM_PARTIES: u16 = 3;
 
     #[test]
@@ -155,7 +158,7 @@ mod tests {
         let proof = prove(&polynomial);
 
         // Party ids that differ from the sender in the low byte and in the high byte only.
-        for other_sender in [PartyId(2), PartyId(257)] {
+        for other_sender in [party(2), party(257)] {
             assert_eq!(
                 proof.verify(
                     polynomial.commitments(NUM_PARTIES),

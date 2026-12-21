@@ -22,4 +22,4 @@ mod party_id;
 pub mod shamir;
 pub mod twohash;
 
-pub use party_id::PartyId;
+pub use party_id::{InvalidPartyId, PartyId};

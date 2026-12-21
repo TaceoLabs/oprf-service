@@ -53,7 +53,7 @@ pub(crate) fn node_information() -> NodeInformation {
 /// The AAD context of [`node_information`].
 fn aad_context() -> AadContext {
     AadContext {
-        party_id: PartyId(1),
+        party_id: PartyId::new(1).expect("is a party id"),
         threshold: NonZeroU16::new(2).expect("2 is non-zero"),
     }
 }
@@ -230,7 +230,7 @@ async fn load_node_information_success() -> eyre::Result<()> {
 
     let key = PrivateKeySigner::random();
     let address = key.address();
-    let should_party_id = PartyId(42);
+    let should_party_id = PartyId::new(42).expect("is a party id");
     let should_threshold = NonZeroU16::new(2).expect("2 is non-zero");
     let should_node_information =
         NodeInformation::new(should_party_id, address.to_string(), should_threshold);

@@ -18,7 +18,7 @@ use ark_serialize::CanonicalDeserialize;
 use ark_serialize::CanonicalSerialize;
 #[cfg(feature = "chain")]
 use circom_types::{ark_bn254::Bn254, groth16::Proof};
-pub use oprf_core::PartyId;
+pub use oprf_core::{InvalidPartyId, PartyId};
 use oprf_core::{
     babyjubjub::{InvalidPoint, Point},
     ddlog_equality::shamir::DLogShareShamir,

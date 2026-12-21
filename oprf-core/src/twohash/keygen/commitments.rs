@@ -198,7 +198,10 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::{babyjubjub::BabyJubJub, twohash::keygen::SecretPolynomial};
+    use crate::{
+        babyjubjub::BabyJubJub,
+        twohash::keygen::{SecretPolynomial, party},
+    };
 
     type Unchecked = UncheckedCommitments<BabyJubJub>;
     type Point = <BabyJubJub as Ciphersuite>::Element;
@@ -324,7 +327,7 @@ mod tests {
         let polynomial = SecretPolynomial::random(&mut rand::thread_rng(), non_zero(2));
         let commitments: Commitments<BabyJubJub> = polynomial.commitments(3);
 
-        for party in (0..3).map(PartyId) {
+        for party in (0..3).map(party) {
             assert_eq!(
                 commitments.verify_share(party, &polynomial.share_for(party)),
                 Ok(()),
@@ -339,7 +342,7 @@ mod tests {
         let commitments: Commitments<BabyJubJub> = polynomial.commitments(3);
 
         assert_eq!(
-            commitments.verify_share(PartyId(0), &polynomial.share_for(PartyId(1))),
+            commitments.verify_share(party(0), &polynomial.share_for(party(1))),
             Err(InvalidShare),
             "the contribution of party 1 must not verify for party 0"
         );
@@ -351,7 +354,7 @@ mod tests {
         let commitments: Commitments<BabyJubJub> = polynomial.commitments(3);
 
         assert_eq!(
-            commitments.verify_share(PartyId(3), &polynomial.share_for(PartyId(3))),
+            commitments.verify_share(party(3), &polynomial.share_for(party(3))),
             Err(InvalidShare),
             "there is no commitment for a fourth party"
         );
