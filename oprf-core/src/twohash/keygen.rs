@@ -11,6 +11,6 @@ mod polynomial;
 mod proof_of_possession;
 
 pub use commitments::{Commitments, InvalidCommitments, InvalidShare, UncheckedCommitments};
-pub use dealings::{Dealings, InvalidContribution, InvalidDealings};
+pub use dealings::{Dealings, InvalidContributions, InvalidDealings, InvalidSenders};
 pub use polynomial::{SecretPolynomial, ShareContribution};
 pub use proof_of_possession::{InvalidProofOfPossession, ProofOfPossession, ProvenCommitments};
