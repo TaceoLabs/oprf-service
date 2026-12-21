@@ -1,6 +1,7 @@
-//! The postgres database of the node.
+//! The postgres database of the node, shared with the `oprf-service` of the same party.
 
 use nodes_common::postgres::{CreateSchema, PostgresConfig};
+use oprf_types::service::NodeInformation;
 use sqlx::{PgPool, migrate::MigrateError};
 
 /// The reasons the database cannot be prepared.
@@ -14,12 +15,21 @@ pub enum DatabaseError {
     /// A migration cannot be applied.
     #[error("cannot apply the migrations")]
     Migrate(#[source] MigrateError),
+
+    /// The node information cannot be written.
+    #[error("cannot store the node information")]
+    StoreNodeInformation(#[source] sqlx::Error),
 }
 
-/// Creates the schema if it does not exist and applies the pending migrations.
-pub(super) async fn prepare(config: &PostgresConfig) -> Result<(), DatabaseError> {
+/// Creates the schema if it does not exist, applies the pending migrations and stores
+/// `node_information`, from which the `oprf-service` of this party learns who it is.
+pub(super) async fn prepare(
+    config: &PostgresConfig,
+    node_information: &NodeInformation,
+) -> Result<(), DatabaseError> {
     let pool = connect(config).await?;
     migrate(&pool).await?;
+    store_node_information(&pool, node_information).await?;
     pool.close().await;
     Ok(())
 }
@@ -36,4 +46,28 @@ async fn migrate(pool: &PgPool) -> Result<(), DatabaseError> {
         .run(pool)
         .await
         .map_err(DatabaseError::Migrate)
+}
+
+async fn store_node_information(
+    pool: &PgPool,
+    node_information: &NodeInformation,
+) -> Result<(), DatabaseError> {
+    sqlx::query(
+        "
+        INSERT INTO node_information (id, eth_address, party_id, threshold)
+        VALUES (TRUE, $1, $2, $3)
+        ON CONFLICT (id)
+        DO UPDATE SET
+            eth_address = EXCLUDED.eth_address,
+            party_id = EXCLUDED.party_id,
+            threshold = EXCLUDED.threshold
+        ",
+    )
+    .bind(node_information.address())
+    .bind(i32::from(node_information.party_id().into_inner()))
+    .bind(i32::from(node_information.threshold().get()))
+    .execute(pool)
+    .await
+    .map_err(DatabaseError::StoreNodeInformation)?;
+    Ok(())
 }

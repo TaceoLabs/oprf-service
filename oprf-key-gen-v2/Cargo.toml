@@ -20,7 +20,7 @@ jiff = { workspace = true, features = ["serde"] }
 metrics = { workspace = true }
 nodes-common = { workspace = true, features = ["api", "postgres", "web3"] }
 oprf-store = { package = "taceo-oprf-store", path = "../oprf-store", version = "0.2", features = ["postgres"] }
-oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["chain"] }
+oprf-types = { package = "taceo-oprf-types", path = "../oprf-types", version = "0.16", features = ["chain", "service"] }
 rustls = { workspace = true }
 secrecy = { workspace = true, features = ["serde"] }
 serde = { workspace = true, features = ["derive"] }

@@ -17,6 +17,7 @@ use oprf_key_gen_v2::{
     DatabaseError, RegistryError, StartError,
     config::{BlockTag, OprfKeyGenServiceConfig, PinnedPeer},
 };
+use oprf_types::{crypto::PartyId, service::NodeInformation};
 use secrecy::SecretString;
 use sqlx::{Connection as _, PgConnection};
 use taceo_oprf::anvil;
@@ -53,6 +54,18 @@ impl Database {
         .fetch_one(&mut connection)
         .await?)
     }
+
+    /// Every row of `node_information`, read the way the `oprf-service` reads its own.
+    async fn node_information(&self) -> eyre::Result<Vec<NodeInformation>> {
+        let mut connection =
+            test_utils::open_pg_connection(&self.container.connection_string, &self.config.schema)
+                .await?;
+        Ok(
+            sqlx::query_as("SELECT eth_address,party_id,threshold FROM node_information")
+                .fetch_all(&mut connection)
+                .await?,
+        )
+    }
 }
 
 /// A V3 registry that is finalized, so the default block tag reads it.
@@ -74,6 +87,16 @@ async fn finalize_with_multicall3(setup: &TestSetup) -> eyre::Result<()> {
 
 /// A configuration of the first peer of `setup`, pinning `peers`.
 fn config(setup: &TestSetup, peers: &[Address], threshold: NonZeroU16) -> OprfKeyGenServiceConfig {
+    config_of_party(setup, 0, peers, threshold)
+}
+
+/// A configuration of the peer of `setup` that is registered as `party`, pinning `peers`.
+fn config_of_party(
+    setup: &TestSetup,
+    party: usize,
+    peers: &[Address],
+    threshold: NonZeroU16,
+) -> OprfKeyGenServiceConfig {
     let peers = peers
         .iter()
         .enumerate()
@@ -85,7 +108,7 @@ fn config(setup: &TestSetup, peers: &[Address], threshold: NonZeroU16) -> OprfKe
     let rpc =
         HttpRpcProviderConfig::with_default_values([setup.anvil.endpoint()]).expect("valid url");
     OprfKeyGenServiceConfig::new(
-        SecretString::from(setup.peer_private_keys[0].clone()),
+        SecretString::from(setup.peer_private_keys[party].clone()),
         peers,
         threshold,
         setup.oprf_key_registry,
@@ -234,6 +257,27 @@ async fn reads_the_registry_at_the_configured_block() -> eyre::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn stores_the_node_information() -> eyre::Result<()> {
+    let setup = v3_setup().await?;
+    let peers = registered(&setup);
+    let config = config_of_party(&setup, 1, &peers, setup.setup.threshold());
+    let database = Database::new().await?;
+
+    let _started =
+        oprf_key_gen_v2::start(config, &database.config, CancellationToken::new()).await?;
+
+    assert_eq!(
+        database.node_information().await?,
+        [NodeInformation::new(
+            PartyId::new(1).expect("is a party id"),
+            peers[1].to_checksum(None),
+            setup.setup.threshold()
+        )]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn starts_again_on_a_prepared_database() -> eyre::Result<()> {
     let setup = v3_setup().await?;
     let config = config(&setup, &registered(&setup), setup.setup.threshold());
@@ -243,6 +287,12 @@ async fn starts_again_on_a_prepared_database() -> eyre::Result<()> {
 
     let _restarted =
         oprf_key_gen_v2::start(config, &database.config, CancellationToken::new()).await?;
+
+    assert_eq!(
+        database.node_information().await?.len(),
+        1,
+        "a restart must not add a second row"
+    );
     Ok(())
 }
 
