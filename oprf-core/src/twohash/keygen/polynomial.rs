@@ -62,8 +62,15 @@ impl<C: Ciphersuite> SecretPolynomial<C> {
     }
 
     /// Commits to the constant term and to the contribution of each of the `num_parties` parties.
+    ///
+    /// # Panics
+    /// If the threshold of the polynomial exceeds `num_parties`.
     #[must_use]
     pub fn commitments(&self, num_parties: u16) -> Commitments<C> {
+        assert!(
+            self.coefficients.len() <= usize::from(num_parties),
+            "the threshold must not exceed the number of parties"
+        );
         Commitments {
             constant_term: C::generator() * self.coefficients[0],
             shares: (0..num_parties)
