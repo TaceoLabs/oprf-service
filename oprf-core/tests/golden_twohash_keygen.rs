@@ -177,8 +177,8 @@ fn reshare_run(key_generation: &Value) -> Value {
         .collect();
     let registered_public_key = Point::try_from(point(&key_generation["public_key"]))
         .expect("the golden public key is in the subgroup");
-    let dealings =
-        Dealings::reshare(commitments, registered_public_key).expect("an honest reshare combines");
+    let dealings = Dealings::reshare(commitments, THRESHOLD, registered_public_key)
+        .expect("an honest reshare combines");
 
     let senders: Vec<Value> = polynomials
         .iter()

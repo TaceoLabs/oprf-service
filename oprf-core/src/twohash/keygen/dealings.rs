@@ -1,6 +1,6 @@
 //! The checked commitments of all senders of one run, and what follows from them.
 
-use std::ops::Add;
+use std::{num::NonZeroU16, ops::Add};
 
 use itertools::Itertools as _;
 use zeroize::Zeroizing;
@@ -63,7 +63,7 @@ impl<C: Ciphersuite> Dealings<C> {
     /// If two parties committed to the same constant term.
     ///
     /// # Panics
-    /// If there is no sender, or if the senders are not exactly the parties the commitments are for.
+    /// If there is no sender, if the senders are not exactly the parties the commitments are for.
     pub fn key_generation(commitments: Vec<ProvenCommitments<C>>) -> Result<Self, InvalidDealings> {
         let num_parties = num_parties(commitments.iter().map(|proven| &proven.commitments));
         assert!(
@@ -85,7 +85,7 @@ impl<C: Ciphersuite> Dealings<C> {
         Ok(dealings)
     }
 
-    /// Combines what the producers of a reshare published: one entry per producer, with its party id.
+    /// Combines what the `threshold` many producers of a reshare published: one entry per producer, with its party id.
     ///
     /// A single producer that does not share its current share makes the reshare fail, because the producers then no longer share `registered_public_key`.
     /// Producers whose wrong shares cancel each other out pass, and the parties end up with the shares they would have got from the right ones.
@@ -94,12 +94,17 @@ impl<C: Ciphersuite> Dealings<C> {
     /// If two producers committed to the same constant term, or if the producers do not share `registered_public_key`.
     ///
     /// # Panics
-    /// If there is no producer, if the producers are not distinct parties, or if the commitments are for differing numbers of parties.
+    /// If there are not exactly `threshold` many producers, if the producers are not distinct parties, or if the commitments are for differing numbers of parties.
     pub fn reshare(
         commitments: Vec<(PartyId, Commitments<C>)>,
+        threshold: NonZeroU16,
         registered_public_key: C::Element,
     ) -> Result<Self, InvalidDealings> {
         let num_parties = num_parties(commitments.iter().map(|(_, commitments)| commitments));
+        assert!(
+            commitments.len() == usize::from(threshold.get()),
+            "a reshare needs exactly threshold many producers"
+        );
         let producers: Vec<PartyId> = commitments.iter().map(|(producer, _)| *producer).collect();
         assert_distinct_parties(&producers, num_parties);
         let weights = lagrange_coefficients::<C>(&producers);
@@ -222,8 +227,6 @@ fn lagrange_coefficients<C: Ciphersuite>(producers: &[PartyId]) -> Vec<C::Scalar
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroU16;
-
     use super::*;
     use crate::{babyjubjub::BabyJubJub, twohash::keygen::SecretPolynomial};
 
@@ -324,6 +327,7 @@ mod tests {
 
             let dealings = Dealings::reshare(
                 producer_commitments(&producers, &polynomials, num_parties),
+                non_zero(threshold),
                 before.public_key,
             )
             .expect("an honest reshare combines");
@@ -351,6 +355,7 @@ mod tests {
         assert_eq!(
             Dealings::reshare(
                 producer_commitments(&PRODUCERS, &polynomials, NUM_PARTIES),
+                non_zero(THRESHOLD),
                 before.public_key
             )
             .err(),
@@ -374,6 +379,7 @@ mod tests {
 
         let dealings = Dealings::reshare(
             producer_commitments(&PRODUCERS, &polynomials, NUM_PARTIES),
+            non_zero(THRESHOLD),
             before.public_key,
         )
         .expect("the shifted shares still combine to the registered key");
@@ -395,6 +401,7 @@ mod tests {
         assert_eq!(
             Dealings::reshare(
                 producer_commitments(&PRODUCERS, &polynomials, NUM_PARTIES),
+                non_zero(THRESHOLD),
                 before.public_key
             )
             .err(),
@@ -403,23 +410,6 @@ mod tests {
                 second: PartyId(0)
             }),
             "two producers must not commit to the same constant term"
-        );
-    }
-
-    #[test]
-    fn fewer_producers_than_the_threshold_cannot_reshare() {
-        let before = key_generation(THRESHOLD, NUM_PARTIES);
-        let producers = [PartyId(2)];
-        let polynomials = reshare_polynomials(&before.shares, &producers, THRESHOLD);
-
-        assert_eq!(
-            Dealings::reshare(
-                producer_commitments(&producers, &polynomials, NUM_PARTIES),
-                before.public_key
-            )
-            .err(),
-            Some(InvalidDealings::PublicKeyMismatch),
-            "a single share of a 2 of 3 sharing must not pass for the key"
         );
     }
 
@@ -435,6 +425,7 @@ mod tests {
 
             let dealings = Dealings::reshare(
                 producer_commitments(&producers, &polynomials, NUM_PARTIES),
+                non_zero(threshold),
                 before.public_key,
             )
             .expect("an honest reshare combines");
@@ -459,6 +450,7 @@ mod tests {
         let polynomials = reshare_polynomials(&before.shares, &PRODUCERS, THRESHOLD);
         let dealings = Dealings::reshare(
             producer_commitments(&PRODUCERS, &polynomials, NUM_PARTIES),
+            non_zero(THRESHOLD),
             before.public_key,
         )
         .expect("an honest reshare combines");
@@ -509,7 +501,19 @@ mod tests {
             (PartyId(0), polynomials[1].commitments(NUM_PARTIES + 1)),
         ];
 
-        let _unreachable = Dealings::reshare(commitments, before.public_key);
+        let _unreachable = Dealings::reshare(commitments, non_zero(THRESHOLD), before.public_key);
+    }
+
+    #[test]
+    #[should_panic(expected = "a reshare needs exactly threshold many producers")]
+    fn panics_on_fewer_producers_than_the_threshold() {
+        let _unreachable = reshare_with_producers(&[PartyId(2)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a reshare needs exactly threshold many producers")]
+    fn panics_on_more_producers_than_the_threshold() {
+        let _unreachable = reshare_with_producers(&[PartyId(2), PartyId(0), PartyId(1)]);
     }
 
     #[test]
@@ -520,6 +524,7 @@ mod tests {
 
         let _unreachable = Dealings::reshare(
             producer_commitments(&[PartyId(2), PartyId(2)], &polynomials, NUM_PARTIES),
+            non_zero(THRESHOLD),
             before.public_key,
         );
     }
@@ -536,6 +541,7 @@ mod tests {
                 &polynomials,
                 NUM_PARTIES,
             ),
+            non_zero(THRESHOLD),
             before.public_key,
         );
     }
@@ -578,6 +584,19 @@ mod tests {
             public_key: dealings.public_key(),
             shares: shares_of(&dealings, &polynomials, num_parties),
         }
+    }
+
+    /// A reshare of a fresh key in which the `producers` honestly share their shares.
+    fn reshare_with_producers(
+        producers: &[PartyId],
+    ) -> Result<Dealings<BabyJubJub>, InvalidDealings> {
+        let before = key_generation(THRESHOLD, NUM_PARTIES);
+        let polynomials = reshare_polynomials(&before.shares, producers, THRESHOLD);
+        Dealings::reshare(
+            producer_commitments(producers, &polynomials, NUM_PARTIES),
+            non_zero(THRESHOLD),
+            before.public_key,
+        )
     }
 
     fn polynomials(threshold: u16, num_parties: u16) -> Vec<Polynomial> {
