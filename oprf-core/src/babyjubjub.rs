@@ -15,6 +15,7 @@ pub mod mappings;
 
 const DLOG_DS: &[u8] = b"DLOG Equality Proof";
 const COMPRESSED_POINT_SIZE: usize = 32;
+const SCALAR_SIZE: usize = 32;
 
 /// The `BabyJubJub` ciphersuite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub struct BabyJubJub;
 impl Ciphersuite for BabyJubJub {
     const NONCE_COMBINER_LABEL: &'static [u8] = b"FROST_2_NONCE_COMBINER";
     const ELEMENT_LEN: usize = COMPRESSED_POINT_SIZE;
+    const SCALAR_LEN: usize = SCALAR_SIZE;
 
     type Scalar = Fr;
     type Element = Point;
@@ -119,6 +121,21 @@ impl Ciphersuite for BabyJubJub {
         // Rejects trailing bytes, and the second encoding of a point with x = 0: the bit for the
         // sign of x has no meaning there.
         (Self::element_transcript_bytes(&point).as_ref() == bytes).then_some(point)
+    }
+
+    fn scalar_to_bytes(s: &Fr) -> impl AsRef<[u8]> {
+        let mut bytes = [0; SCALAR_SIZE];
+        s.serialize_compressed(bytes.as_mut_slice())
+            .expect("a scalar fits the buffer");
+        bytes
+    }
+
+    fn scalar_from_bytes(bytes: &[u8]) -> Option<Fr> {
+        // Without the length check, trailing bytes would be ignored.
+        if bytes.len() != SCALAR_SIZE {
+            return None;
+        }
+        Fr::deserialize_compressed(bytes).ok()
     }
 
     fn scalar_from_xof(xof: &mut blake3::OutputReader) -> Fr {
@@ -220,6 +237,63 @@ impl std::error::Error for InvalidPoint {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scalar_survives_its_byte_encoding() {
+        for scalar in [
+            Fr::zero(),
+            Fr::from(1),
+            -Fr::from(1),
+            Fr::rand(&mut rand::thread_rng()),
+        ] {
+            let bytes = BabyJubJub::scalar_to_bytes(&scalar);
+
+            assert_eq!(bytes.as_ref().len(), BabyJubJub::SCALAR_LEN);
+            assert_eq!(
+                BabyJubJub::scalar_from_bytes(bytes.as_ref()),
+                Some(scalar),
+                "an encoded scalar must decode to itself"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_scalar_that_is_not_reduced() {
+        let largest = BabyJubJub::scalar_to_bytes(&-Fr::from(1)).as_ref().to_vec();
+        let order = Fr::MODULUS.to_bytes_le();
+        let mut above_the_order = order.clone();
+        above_the_order[0] += 1;
+        assert!(
+            BabyJubJub::scalar_from_bytes(&largest).is_some(),
+            "the largest scalar is reduced"
+        );
+
+        for unreduced in [order, above_the_order, vec![0xFF; SCALAR_SIZE]] {
+            assert_eq!(
+                BabyJubJub::scalar_from_bytes(&unreduced),
+                None,
+                "a second encoding of a scalar must not decode"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_scalar_bytes_of_another_length() {
+        let scalar = BabyJubJub::scalar_to_bytes(&Fr::from(7)).as_ref().to_vec();
+
+        for wrong_length in [
+            Vec::new(),
+            scalar[..SCALAR_SIZE - 1].to_vec(),
+            [scalar.as_slice(), &[0]].concat(),
+        ] {
+            assert_eq!(
+                BabyJubJub::scalar_from_bytes(&wrong_length),
+                None,
+                "{} bytes are no scalar",
+                wrong_length.len()
+            );
+        }
+    }
 
     #[test]
     fn point_conversion_checks_curve_and_subgroup() {
