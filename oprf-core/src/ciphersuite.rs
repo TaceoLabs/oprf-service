@@ -15,6 +15,8 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     const NONCE_COMBINER_LABEL: &'static [u8];
     /// The length of the canonical encoding of an element.
     const ELEMENT_LEN: usize;
+    /// The length of the canonical encoding of a scalar.
+    const SCALAR_LEN: usize;
 
     /// An element of the scalar field of the group.
     type Scalar: Copy
@@ -71,6 +73,12 @@ pub trait Ciphersuite: Copy + Debug + Eq + Send + Sync + 'static {
     ///
     /// `None` for everything else: another length, a point that is not an element of the prime-order group, and any other encoding of an element.
     fn element_from_bytes(bytes: &[u8]) -> Option<Self::Element>;
+    /// Canonical encoding of a scalar, [`Self::SCALAR_LEN`] bytes long.
+    fn scalar_to_bytes(s: &Self::Scalar) -> impl AsRef<[u8]>;
+    /// Decodes what [`Self::scalar_to_bytes`] encodes.
+    ///
+    /// `None` for everything else: another length, and an encoding that is not reduced.
+    fn scalar_from_bytes(bytes: &[u8]) -> Option<Self::Scalar>;
     /// Unbiased scalar from the XOF output of a transcript hash.
     fn scalar_from_xof(xof: &mut blake3::OutputReader) -> Self::Scalar;
 
