@@ -13,7 +13,9 @@ mod proof_of_possession;
 pub use commitments::{Commitments, InvalidCommitments, InvalidShare};
 pub use dealings::{Dealings, InvalidContributions, InvalidDealings, InvalidSenders};
 pub use polynomial::{SecretPolynomial, ShareContribution};
-pub use proof_of_possession::{InvalidProofOfPossession, ProofOfPossession, ProvenCommitments};
+pub use proof_of_possession::{
+    InvalidProofOfPossession, MalformedProofOfPossession, ProofOfPossession, ProvenCommitments,
+};
 
 #[cfg(test)]
 const fn party(id: u16) -> crate::PartyId {
