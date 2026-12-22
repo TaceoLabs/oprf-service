@@ -71,12 +71,7 @@ impl Reconciler {
         loop {
             interval.tick().await;
             match self.reconcile().await {
-                Ok(actions) => {
-                    metrics::reconcile::inc_ok();
-                    for action in actions {
-                        self.report(action);
-                    }
-                }
+                Ok(()) => metrics::reconcile::inc_ok(),
                 Err(err) => {
                     metrics::reconcile::inc_failed();
                     // TODO: `reqwest` puts the URL of the RPC, which can hold an API key, into
@@ -87,13 +82,23 @@ impl Reconciler {
         }
     }
 
-    /// One look at the registry. Everything is read at one block.
-    async fn reconcile(&mut self) -> Result<Vec<SessionAction>, RegistryError> {
+    /// One look at the registry: the node does what is due.
+    async fn reconcile(&mut self) -> Result<(), RegistryError> {
+        for action in self.fetch_actions().await? {
+            self.report(action);
+            self.sessions.record(action);
+        }
+        Ok(())
+    }
+
+    /// What the node has to do about what the registry shows right now. Everything is read at
+    /// one block.
+    async fn fetch_actions(&self) -> Result<Vec<SessionAction>, RegistryError> {
         let block = self.registry.block_number().await?;
         let active = self.registry.active_sessions(block).await?;
         let finished = self.sessions.finished(&active);
         let outcomes = self.registry.session_outcomes(block, &finished).await?;
-        Ok(self.sessions.update(&active, &outcomes))
+        Ok(self.sessions.plan(&active, &outcomes))
     }
 
     fn report(&self, action: SessionAction) {
@@ -146,14 +151,17 @@ impl FollowedSessions {
             .collect()
     }
 
-    /// Brings the followed sessions in line with what the registry shows at one block: its
-    /// `active` sessions and the `outcomes` of the [`Self::finished`] ones.
+    /// What the node has to do for what the registry shows at one block: its `active` sessions
+    /// and the `outcomes` of the [`Self::finished`] ones.
     ///
     /// Finished sessions come before new ones. A key generation can be registered and a reshare of
     /// the same key started between two looks, and the share has to be confirmed before it is
     /// used.
-    fn update(
-        &mut self,
+    ///
+    /// Planning changes nothing: an action counts once it was applied and [`Self::record`]ed, so
+    /// one that was not is planned again.
+    fn plan(
+        &self,
         active: &[Session],
         outcomes: &[(SessionId, SessionOutcome)],
     ) -> Vec<SessionAction> {
@@ -162,11 +170,11 @@ impl FollowedSessions {
         actions
     }
 
-    fn finish_sessions(&mut self, outcomes: &[(SessionId, SessionOutcome)]) -> Vec<SessionAction> {
+    fn finish_sessions(&self, outcomes: &[(SessionId, SessionOutcome)]) -> Vec<SessionAction> {
         outcomes
             .iter()
             .filter_map(|&(id, outcome)| {
-                let session = self.followed.remove(&id)?;
+                let session = *self.followed.get(&id)?;
                 Some(match outcome {
                     SessionOutcome::Registered => SessionAction::Confirm(session),
                     SessionOutcome::Aborted => SessionAction::Drop(session),
@@ -175,13 +183,26 @@ impl FollowedSessions {
             .collect()
     }
 
-    fn join_sessions(&mut self, active: &[Session]) -> Vec<SessionAction> {
+    fn join_sessions(&self, active: &[Session]) -> Vec<SessionAction> {
         active
             .iter()
             .copied()
-            .filter(|session| self.followed.insert(session.id, *session).is_none())
+            .filter(|session| !self.followed.contains_key(&session.id))
             .map(SessionAction::Start)
             .collect()
+    }
+
+    /// Follows the session of an applied `Start` and stops following the session of an applied
+    /// `Confirm` or `Drop`.
+    fn record(&mut self, action: SessionAction) {
+        match action {
+            SessionAction::Start(session) => {
+                self.followed.insert(session.id, session);
+            }
+            SessionAction::Confirm(session) | SessionAction::Drop(session) => {
+                self.followed.remove(&session.id);
+            }
+        }
     }
 }
 
@@ -235,57 +256,84 @@ mod tests {
         [(session.id, outcome)]
     }
 
+    /// The sessions a node follows once it started `sessions`.
+    fn following(sessions: &[Session]) -> FollowedSessions {
+        let mut followed = FollowedSessions::default();
+        for session in sessions {
+            followed.record(SessionAction::Start(*session));
+        }
+        followed
+    }
+
     #[test]
     fn starts_a_new_session_once() {
         let mut sessions = FollowedSessions::default();
         let session = key_gen(11);
-        assert_eq!(
-            sessions.update(&[session], &[]),
-            [SessionAction::Start(session)]
-        );
-        assert_eq!(sessions.update(&[session], &[]), []);
+        let start = SessionAction::Start(session);
+        assert_eq!(sessions.plan(&[session], &[]), [start]);
+
+        sessions.record(start);
+        assert_eq!(sessions.plan(&[session], &[]), []);
+    }
+
+    #[test]
+    fn plans_an_action_again_until_it_is_recorded() {
+        let session = key_gen(11);
+        let mut sessions = FollowedSessions::default();
+        let start = SessionAction::Start(session);
+        for _ in 0..2 {
+            assert_eq!(sessions.plan(&[session], &[]), [start]);
+        }
+
+        sessions.record(start);
+        let aborted = outcome(session, SessionOutcome::Aborted);
+        for _ in 0..2 {
+            assert_eq!(sessions.plan(&[], &aborted), [SessionAction::Drop(session)]);
+        }
     }
 
     #[test]
     fn asks_for_the_outcome_of_a_finished_session() {
-        let mut sessions = FollowedSessions::default();
         let (finished, running) = (key_gen(11), key_gen(12));
-        sessions.update(&[running, finished], &[]);
+        let sessions = following(&[running, finished]);
         assert_eq!(sessions.finished(&[running]), [finished.id]);
     }
 
     #[test]
     fn confirms_a_registered_session() {
-        let mut sessions = FollowedSessions::default();
         let session = key_gen(11);
-        sessions.update(&[session], &[]);
+        let mut sessions = following(&[session]);
+        let confirm = SessionAction::Confirm(session);
         assert_eq!(
-            sessions.update(&[], &outcome(session, SessionOutcome::Registered)),
-            [SessionAction::Confirm(session)]
+            sessions.plan(&[], &outcome(session, SessionOutcome::Registered)),
+            [confirm]
         );
+
+        sessions.record(confirm);
         assert_eq!(sessions.finished(&[]), []);
     }
 
     #[test]
     fn drops_an_aborted_session() {
-        let mut sessions = FollowedSessions::default();
         let session = key_gen(11);
-        sessions.update(&[session], &[]);
+        let mut sessions = following(&[session]);
+        let drop = SessionAction::Drop(session);
         assert_eq!(
-            sessions.update(&[], &outcome(session, SessionOutcome::Aborted)),
-            [SessionAction::Drop(session)]
+            sessions.plan(&[], &outcome(session, SessionOutcome::Aborted)),
+            [drop]
         );
+
+        sessions.record(drop);
         assert_eq!(sessions.finished(&[]), []);
     }
 
     #[test]
     fn handles_a_finished_session_before_a_new_one() {
-        let mut sessions = FollowedSessions::default();
         let registered = key_gen(11);
         let reshare_of_the_same_key = reshare(12, registered.oprf_key_id);
-        sessions.update(&[registered], &[]);
+        let sessions = following(&[registered]);
         assert_eq!(
-            sessions.update(
+            sessions.plan(
                 &[reshare_of_the_same_key],
                 &outcome(registered, SessionOutcome::Registered)
             ),
@@ -376,6 +424,14 @@ mod tests {
         }
     }
 
+    /// One look of `reconciler` at the registry. Returns the actions that were due, which a
+    /// look that succeeds has applied.
+    async fn look(reconciler: &mut Reconciler) -> Result<Vec<SessionAction>, RegistryError> {
+        let due = reconciler.fetch_actions().await?;
+        reconciler.reconcile().await?;
+        Ok(due)
+    }
+
     #[tokio::test]
     async fn starts_a_session_that_was_active_before_the_start() -> eyre::Result<()> {
         let chain = Chain::start().await?;
@@ -383,10 +439,10 @@ mod tests {
         let mut reconciler = chain.reconciler(BlockTag::Latest)?;
 
         assert_eq!(
-            reconciler.reconcile().await?,
+            look(&mut reconciler).await?,
             [SessionAction::Start(active_before_start)]
         );
-        assert_eq!(reconciler.reconcile().await?, []);
+        assert_eq!(look(&mut reconciler).await?, []);
         Ok(())
     }
 
@@ -394,14 +450,14 @@ mod tests {
     async fn starts_a_session_of_the_registry_once() -> eyre::Result<()> {
         let chain = Chain::start().await?;
         let mut reconciler = chain.reconciler(BlockTag::Latest)?;
-        assert_eq!(reconciler.reconcile().await?, []);
+        assert_eq!(look(&mut reconciler).await?, []);
 
         let session = chain.init_key_gen(1).await?;
         assert_eq!(
-            reconciler.reconcile().await?,
+            look(&mut reconciler).await?,
             [SessionAction::Start(session)]
         );
-        assert_eq!(reconciler.reconcile().await?, []);
+        assert_eq!(look(&mut reconciler).await?, []);
         Ok(())
     }
 
@@ -414,11 +470,8 @@ mod tests {
         reconciler.reconcile().await?;
 
         chain.abort(aborted).await?;
-        assert_eq!(
-            reconciler.reconcile().await?,
-            [SessionAction::Drop(aborted)]
-        );
-        assert_eq!(reconciler.reconcile().await?, []);
+        assert_eq!(look(&mut reconciler).await?, [SessionAction::Drop(aborted)]);
+        assert_eq!(look(&mut reconciler).await?, []);
         assert_eq!(reconciler.sessions.finished(&[]), [running.id]);
         Ok(())
     }
@@ -432,10 +485,10 @@ mod tests {
 
         chain.finalize(session).await?;
         assert_eq!(
-            reconciler.reconcile().await?,
+            look(&mut reconciler).await?,
             [SessionAction::Confirm(session)]
         );
-        assert_eq!(reconciler.reconcile().await?, []);
+        assert_eq!(look(&mut reconciler).await?, []);
         Ok(())
     }
 
@@ -447,10 +500,10 @@ mod tests {
         let mut reconciler = chain.reconciler(BlockTag::LatestMinus(1))?;
 
         let in_the_newest_block = chain.init_key_gen(1).await?;
-        assert_eq!(reconciler.reconcile().await?, []);
+        assert_eq!(look(&mut reconciler).await?, []);
         chain.admin.anvil_mine(Some(1), None).await?;
         assert_eq!(
-            reconciler.reconcile().await?,
+            look(&mut reconciler).await?,
             [SessionAction::Start(in_the_newest_block)]
         );
         Ok(())
