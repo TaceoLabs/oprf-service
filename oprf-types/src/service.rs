@@ -18,7 +18,10 @@ impl<'r> sqlx::FromRow<'r, PgRow> for NodeInformation {
         let party_id: i32 = row.try_get("party_id")?;
         let address: String = row.try_get("eth_address")?;
         let threshold: i32 = row.try_get("threshold")?;
-        let Some(party_id) = u16::try_from(party_id).ok().and_then(PartyId::new) else {
+        let Some(party_id) = u16::try_from(party_id)
+            .ok()
+            .and_then(|id| PartyId::new(id).ok())
+        else {
             return Err(sqlx::Error::ColumnDecode {
                 index: "party_id".to_owned(),
                 source: format!("{party_id} is not a party id").into(),

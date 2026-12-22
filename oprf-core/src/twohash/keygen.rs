@@ -19,5 +19,8 @@ pub use proof_of_possession::{
 
 #[cfg(test)]
 const fn party(id: u16) -> crate::PartyId {
-    crate::PartyId::new(id).expect("no test uses u16::MAX as party id")
+    match crate::PartyId::new(id) {
+        Ok(party) => party,
+        Err(_) => panic!("no test uses u16::MAX as party id"),
+    }
 }
