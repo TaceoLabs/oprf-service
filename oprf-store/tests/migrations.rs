@@ -1,10 +1,10 @@
 //! Integration tests proving the `storage_format` migration is safe for existing deployments.
 #![cfg(feature = "postgres")]
 
-use std::{fmt::Write as _, sync::Arc};
+use std::{fmt::Write as _, sync::Arc, time::Duration};
 
 use nodes_common::test_utils::{SharedPostgres, next_test_schema, open_pg_connection};
-use sqlx::{PgConnection, Row as _, error::ErrorKind};
+use sqlx::{Connection as _, PgConnection, Row as _, error::ErrorKind};
 use taceo_oprf_store::MIGRATOR;
 
 /// Last migration version before the storage format migration.
@@ -683,6 +683,57 @@ async fn down_migration_refused_with_key_gen_session() -> eyre::Result<()> {
         "earlier migrations stay applied"
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn down_migration_waits_for_a_key_gen_session_that_is_being_written() -> eyre::Result<()> {
+    let pg = nodes_common::test_utils::shared_postgres_testcontainer().await?;
+    let schema = next_test_schema();
+    let mut migrating = open_pg_connection(&pg.connection_string, &schema).await?;
+    MIGRATOR.run(&mut migrating).await?;
+    let mut writing = open_pg_connection(&pg.connection_string, &schema).await?;
+    let mut observing = open_pg_connection(&pg.connection_string, &schema).await?;
+    let migrating_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut migrating)
+        .await?;
+    let mut write = writing.begin().await?;
+    insert_key_gen_session(&mut write, 7).await?;
+
+    let commit_once_blocked = async {
+        wait_until_blocked(&mut observing, migrating_pid).await?;
+        eyre::Ok(write.commit().await?)
+    };
+    let (undone, committed) = tokio::join!(
+        MIGRATOR.undo(&mut migrating, PRE_KEY_GEN_SESSIONS),
+        commit_once_blocked
+    );
+    committed?;
+
+    let err = undone.expect_err("down migration must be refused");
+    assert!(
+        err.to_string().contains("refusing to undo"),
+        "down migration must fail with the guard message, got {err}"
+    );
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM key_gen_sessions")
+        .fetch_one(&mut observing)
+        .await?;
+    assert_eq!(sessions, 1, "the session state is kept");
+    Ok(())
+}
+
+/// Returns once the backend `pid` waits for a lock.
+async fn wait_until_blocked(connection: &mut PgConnection, pid: i32) -> eyre::Result<()> {
+    let is_blocked = async {
+        while !sqlx::query_scalar("SELECT cardinality(pg_blocking_pids($1)) > 0")
+            .bind(pid)
+            .fetch_one(&mut *connection)
+            .await?
+        {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
+    };
+    tokio::time::timeout(Duration::from_secs(10), is_blocked).await?
 }
 
 #[test]
