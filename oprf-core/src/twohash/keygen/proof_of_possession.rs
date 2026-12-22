@@ -42,7 +42,16 @@ pub struct ProvenCommitments<C: Ciphersuite> {
 #[non_exhaustive]
 pub struct InvalidProofOfPossession;
 
+/// Bytes are not the encoding of a proof of possession.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the bytes are not the canonical encoding of a proof of possession")]
+#[non_exhaustive]
+pub struct MalformedProofOfPossession;
+
 impl<C: Ciphersuite> ProofOfPossession<C> {
+    /// The length of the encoding of a proof.
+    pub const ENCODED_LEN: usize = C::ELEMENT_LEN + C::SCALAR_LEN;
+
     pub(super) fn prove(
         constant_term: C::Scalar,
         session_context: &[u8; 32],
@@ -82,6 +91,30 @@ impl<C: Ciphersuite> ProofOfPossession<C> {
         } else {
             Err(InvalidProofOfPossession)
         }
+    }
+
+    /// Decodes what [`Self::to_bytes`] encodes. A decoded proof is not a verified one: [`Self::verify`] checks it.
+    ///
+    /// # Errors
+    /// If `bytes` is not [`Self::ENCODED_LEN`] long, or does not hold the canonical encodings of a group element and of a scalar.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, MalformedProofOfPossession> {
+        if bytes.len() != Self::ENCODED_LEN {
+            return Err(MalformedProofOfPossession);
+        }
+        let (r, s) = bytes.split_at(C::ELEMENT_LEN);
+        Ok(Self {
+            r: C::element_from_bytes(r).ok_or(MalformedProofOfPossession)?,
+            s: C::scalar_from_bytes(s).ok_or(MalformedProofOfPossession)?,
+        })
+    }
+
+    /// The encoding [`Self::from_bytes`] decodes: the nonce commitment as [`Ciphersuite::ELEMENT_LEN`] bytes, then the response as [`Ciphersuite::SCALAR_LEN`] bytes.
+    #[must_use]
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::with_capacity(Self::ENCODED_LEN);
+        bytes.extend_from_slice(C::element_transcript_bytes(&self.r).as_ref());
+        bytes.extend_from_slice(C::scalar_to_bytes(&self.s).as_ref());
+        bytes
     }
 }
 
@@ -287,6 +320,63 @@ mod tests {
 
         for decoded in [from_json, from_cbor] {
             assert_eq!(decoded, proof, "a decoded proof must be the encoded one");
+        }
+    }
+
+    #[test]
+    fn survives_its_byte_encoding() {
+        let polynomial = polynomial();
+        let proof = prove(&polynomial);
+
+        let bytes = proof.to_bytes();
+
+        assert_eq!(bytes.len(), Proof::ENCODED_LEN);
+        let decoded = Proof::from_bytes(&bytes).expect("an encoded proof decodes");
+        assert_eq!(decoded, proof, "a decoded proof must be the encoded one");
+        decoded
+            .verify(
+                polynomial.commitments(NUM_PARTIES),
+                &SESSION_CONTEXT,
+                SENDER,
+            )
+            .expect("a decoded proof verifies like the encoded one");
+    }
+
+    #[test]
+    fn rejects_bytes_of_another_length() {
+        let bytes = prove(&polynomial()).to_bytes();
+
+        for wrong_length in [
+            Vec::new(),
+            bytes[..Proof::ENCODED_LEN - 1].to_vec(),
+            bytes[1..].to_vec(),
+            [bytes.as_slice(), &[0]].concat(),
+        ] {
+            assert_eq!(
+                Proof::from_bytes(&wrong_length),
+                Err(MalformedProofOfPossession),
+                "{} bytes are no proof",
+                wrong_length.len()
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_part_that_is_not_canonically_encoded() {
+        let bytes = prove(&polynomial()).to_bytes();
+        let (nonce_commitment, response) = bytes.split_at(BabyJubJub::ELEMENT_LEN);
+        let no_element = [0xFF; BabyJubJub::ELEMENT_LEN];
+        let unreduced = [0xFF; BabyJubJub::SCALAR_LEN];
+
+        for (malformed, part) in [
+            ([&no_element, response].concat(), "nonce commitment"),
+            ([nonce_commitment, &unreduced].concat(), "response"),
+        ] {
+            assert_eq!(
+                Proof::from_bytes(&malformed),
+                Err(MalformedProofOfPossession),
+                "a proof whose {part} is not canonically encoded must not decode"
+            );
         }
     }
 

@@ -75,6 +75,10 @@ fn encodings_match_golden() {
     assert_wire_encoding::<Proof>(&party["proof_of_possession"], &cbor["proof_of_possession"]);
     assert_wire_encoding::<Contribution>(&party["contributions"][0], &cbor["contribution"]);
     assert_commitments_encoding(&party["commitments"], &golden["commitments_bytes"]);
+    assert_proof_encoding(
+        &party["proof_of_possession"],
+        &golden["proof_of_possession_bytes"],
+    );
 }
 
 #[test]
@@ -254,6 +258,30 @@ fn assert_commitments_encoding(json: &Value, bytes_hex: &Value) {
         &commitments_json(&commitments),
         json,
         "the golden bytes must encode the golden points"
+    );
+}
+
+fn assert_proof_encoding(json: &Value, bytes_hex: &Value) {
+    let proof = Proof::from_bytes(&from_hex(bytes_hex)).expect("the golden proof decodes");
+    let mut response = Vec::new();
+    field_element::<Fr>(&json["s"])
+        .serialize_compressed(&mut response)
+        .expect("writing to a Vec cannot fail");
+
+    assert_eq!(
+        &to_hex(&proof.to_bytes()),
+        bytes_hex,
+        "the encoding of the proof must match golden"
+    );
+    assert_eq!(
+        proof,
+        from_json::<Proof>(json),
+        "the golden bytes must encode the golden proof"
+    );
+    assert_eq!(
+        from_hex(bytes_hex),
+        [compressed(point(&json["r"])), response].concat(),
+        "a proof is its nonce commitment, then its response"
     );
 }
 
