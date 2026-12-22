@@ -225,7 +225,10 @@ fn parties() -> impl Iterator<Item = PartyId> {
 }
 
 const fn party(id: u16) -> PartyId {
-    PartyId::new(id).expect("no test uses u16::MAX as party id")
+    match PartyId::new(id) {
+        Ok(party) => party,
+        Err(_) => panic!("no test uses u16::MAX as party id"),
+    }
 }
 
 fn golden_parties(golden: &Value) -> &[Value] {

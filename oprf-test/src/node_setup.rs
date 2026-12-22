@@ -267,7 +267,7 @@ impl TestNode {
             &NodeInformation::new(
                 u16::try_from(party_id)
                     .ok()
-                    .and_then(PartyId::new)
+                    .and_then(|id| PartyId::new(id).ok())
                     .expect("must be a party id"),
                 PLACEHOLDER_WALLET_ADDRESS.to_string(),
                 threshold,

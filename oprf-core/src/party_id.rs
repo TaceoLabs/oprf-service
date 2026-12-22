@@ -16,10 +16,16 @@ pub struct PartyId(u16);
 pub struct InvalidPartyId;
 
 impl PartyId {
-    /// The party with the given id, or `None` for `u16::MAX`.
-    #[must_use]
-    pub const fn new(id: u16) -> Option<Self> {
-        if id == u16::MAX { None } else { Some(Self(id)) }
+    /// The party with the given id.
+    ///
+    /// # Errors
+    /// If `id` is `u16::MAX`.
+    pub const fn new(id: u16) -> Result<Self, InvalidPartyId> {
+        if id == u16::MAX {
+            Err(InvalidPartyId)
+        } else {
+            Ok(Self(id))
+        }
     }
 
     /// The ids of the parties of a run with `num_parties` parties, in ascending order.
@@ -45,7 +51,7 @@ impl TryFrom<u16> for PartyId {
     type Error = InvalidPartyId;
 
     fn try_from(id: u16) -> Result<Self, Self::Error> {
-        Self::new(id).ok_or(InvalidPartyId)
+        Self::new(id)
     }
 }
 
@@ -69,12 +75,9 @@ mod tests {
 
     #[test]
     fn every_u16_but_the_last_is_a_party_id() {
-        assert_eq!(
-            PartyId::new(LARGEST).map(PartyId::into_inner),
-            Some(LARGEST)
-        );
+        assert_eq!(PartyId::new(LARGEST).map(PartyId::into_inner), Ok(LARGEST));
         assert_eq!(PartyId::try_from(LARGEST).map(u16::from), Ok(LARGEST));
-        assert_eq!(PartyId::new(u16::MAX), None);
+        assert_eq!(PartyId::new(u16::MAX), Err(InvalidPartyId));
         assert_eq!(PartyId::try_from(u16::MAX), Err(InvalidPartyId));
     }
 

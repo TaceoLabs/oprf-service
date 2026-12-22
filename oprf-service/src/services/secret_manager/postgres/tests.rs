@@ -30,7 +30,10 @@ use zeroize::Zeroizing;
 /// The key id of [`wrapper`], reported by [`FailingWrapper`] too.
 static KEY_ID: std::sync::LazyLock<String> =
     std::sync::LazyLock::new(|| wrapper().key_id().to_owned());
-const PARTY_ID: PartyId = PartyId::new(1).expect("is a party id");
+const PARTY_ID: PartyId = match PartyId::new(1) {
+    Ok(party_id) => party_id,
+    Err(_) => panic!("is a party id"),
+};
 const THRESHOLD: u16 = 2;
 
 /// The AAD context an envelope manager builds from the seeded `node_information`.
