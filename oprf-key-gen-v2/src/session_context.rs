@@ -52,6 +52,10 @@ impl SessionContext {
         };
         Self(alloy::primitives::keccak256(preimage.abi_encode()))
     }
+
+    pub(super) const fn to_bytes(self) -> [u8; 32] {
+        self.0.0
+    }
 }
 
 impl fmt::Display for SessionContext {

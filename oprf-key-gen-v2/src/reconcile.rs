@@ -5,26 +5,41 @@ use std::{collections::BTreeMap, time::Duration};
 
 use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
+use tracing::Instrument as _;
 
 use crate::{
     metrics,
-    participants::Participants,
     registry::{Registry, RegistryError},
     session::{Session, SessionId, SessionOutcome},
-    session_context::SessionContext,
+    session_driver::SessionDriver,
+    session_store::SessionStoreError,
 };
 
-/// Follows the sessions of the registry, one look at a time.
+/// Follows the sessions of the registry, one look at a time, and has the driver act on them.
 pub(super) struct Reconciler {
     registry: Registry,
-    participants: Participants,
+    driver: SessionDriver,
     sessions: FollowedSessions,
+}
+
+/// The reasons a look at the registry does not finish.
+#[derive(Debug, thiserror::Error)]
+enum ReconcileError {
+    #[error(transparent)]
+    Registry(#[from] RegistryError),
+
+    #[error("cannot act on session {session}")]
+    Session {
+        session: SessionId,
+        #[source]
+        source: SessionStoreError,
+    },
 }
 
 /// What the node does for a session after a look at the registry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionAction {
-    /// The session was registered: its pending share becomes the share of the key.
+    /// The session was registered: its state is dropped.
     Confirm(Session),
     /// The session was aborted: its state is dropped.
     Drop(Session),
@@ -40,18 +55,16 @@ struct FollowedSessions {
 
 impl Reconciler {
     /// Starts without any session: the first look joins every session that is active by then.
-    pub(super) fn new(registry: Registry, participants: Participants) -> Self {
+    pub(super) fn new(registry: Registry, driver: SessionDriver) -> Self {
         metrics::sessions::reset_followed();
         Self {
             registry,
-            participants,
+            driver,
             sessions: FollowedSessions::default(),
         }
     }
 
     /// Looks at the registry every `poll_interval` until `cancellation_token` is cancelled.
-    ///
-    /// In this version the actions are only reported, as logs and metrics.
     pub(super) async fn run(
         mut self,
         poll_interval: Duration,
@@ -76,16 +89,19 @@ impl Reconciler {
                     metrics::reconcile::inc_failed();
                     // TODO: `reqwest` puts the URL of the RPC, which can hold an API key, into
                     // its errors. The HTTP provider of `nodes-common` should drop it.
-                    tracing::warn!(?err, "cannot reconcile with the registry: {err}");
+                    tracing::warn!(?err, "the reconciliation failed: {err}");
                 }
             }
         }
     }
 
     /// One look at the registry: the node does what is due.
-    async fn reconcile(&mut self) -> Result<(), RegistryError> {
+    ///
+    /// An action that fails ends the look: it and the ones after it are due again at the next
+    /// look, in the same order.
+    async fn reconcile(&mut self) -> Result<(), ReconcileError> {
         for action in self.fetch_actions().await? {
-            self.report(action);
+            self.apply(action).await?;
             self.sessions.record(action);
         }
         Ok(())
@@ -101,42 +117,49 @@ impl Reconciler {
         Ok(self.sessions.plan(&active, &outcomes))
     }
 
-    fn report(&self, action: SessionAction) {
-        let (SessionAction::Confirm(session)
-        | SessionAction::Drop(session)
-        | SessionAction::Start(session)) = action;
-        let _span = tracing::info_span!(
+    async fn apply(&self, action: SessionAction) -> Result<(), ReconcileError> {
+        let session = action.session();
+        let span = tracing::info_span!(
             "session",
             id = %session.id,
             oprf_key_id = %session.oprf_key_id,
             kind = ?session.kind,
             producers = %format_args!("{:#b}", session.producers)
-        )
-        .entered();
-        match action {
-            SessionAction::Confirm(_) => {
-                metrics::sessions::registered();
-                tracing::info!("registered: would confirm the pending share");
-            }
-            SessionAction::Drop(_) => {
-                metrics::sessions::aborted();
-                tracing::info!("aborted: would drop the session state");
-            }
-            SessionAction::Start(_) => {
-                metrics::sessions::started();
-                let session_context = self.session_context(&session);
-                tracing::info!(%session_context, "started: would take part in it");
-            }
-        }
+        );
+        self.handle(action)
+            .instrument(span)
+            .await
+            .map_err(|source| ReconcileError::Session {
+                session: session.id,
+                source,
+            })
     }
 
-    fn session_context(&self, session: &Session) -> SessionContext {
-        SessionContext::new(
-            self.registry.chain_id(),
-            self.registry.address(),
-            &self.participants,
-            session,
-        )
+    async fn handle(&self, action: SessionAction) -> Result<(), SessionStoreError> {
+        match action {
+            SessionAction::Confirm(session) => {
+                self.driver.finish(&session).await?;
+                metrics::sessions::registered();
+                tracing::info!("registered: the session state is dropped");
+            }
+            SessionAction::Drop(session) => {
+                self.driver.finish(&session).await?;
+                metrics::sessions::aborted();
+                tracing::info!("aborted: the session state is dropped");
+            }
+            SessionAction::Start(session) => {
+                self.driver.start(&session).await?;
+                metrics::sessions::started();
+            }
+        }
+        Ok(())
+    }
+}
+
+impl SessionAction {
+    const fn session(self) -> Session {
+        let (Self::Confirm(session) | Self::Drop(session) | Self::Start(session)) = self;
+        session
     }
 }
 
@@ -227,8 +250,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        config::{BlockTag, PinnedPeer},
+        config::{BlockTag, PinnedPeer, StorageConfig},
+        participants::Participants,
         session::SessionKind,
+        test_utils::Database,
     };
 
     const ALL_OF_THREE_PARTIES: u64 = 0b111;
@@ -254,6 +279,14 @@ mod tests {
 
     fn outcome(session: Session, outcome: SessionOutcome) -> [(SessionId, SessionOutcome); 1] {
         [(session.id, outcome)]
+    }
+
+    /// The ids of `sessions` as the database stores them.
+    fn stored(sessions: &[Session]) -> Vec<i64> {
+        sessions
+            .iter()
+            .map(|session| i64::from(session.id.into_inner()))
+            .collect()
     }
 
     /// The sessions a node follows once it started `sessions`.
@@ -349,6 +382,7 @@ mod tests {
         anvil: AnvilInstance,
         admin: DynProvider,
         registry: Address,
+        database: Database,
     }
 
     impl Chain {
@@ -369,14 +403,23 @@ mod tests {
                 anvil,
                 admin,
                 registry,
+                database: Database::new().await?,
             })
         }
 
-        fn reconciler(&self, block_tag: BlockTag) -> eyre::Result<Reconciler> {
+        /// The reconciler of party 0, which keeps its session state in the database of the chain.
+        async fn reconciler(&self, block_tag: BlockTag) -> eyre::Result<Reconciler> {
             let rpc = HttpRpcProviderConfig::with_default_values([self.anvil.endpoint()])?;
             let provider = HttpRpcProviderBuilder::with_config(&rpc).build()?;
             let registry = Registry::new(provider, self.registry, self.anvil.chain_id(), block_tag);
-            Ok(Reconciler::new(registry, self.participants()?))
+            let participants = self.participants()?;
+            let store = self
+                .database
+                .store(StorageConfig::Direct, &participants)
+                .await?;
+            let driver =
+                SessionDriver::new(participants, registry.chain_id(), registry.address(), store);
+            Ok(Reconciler::new(registry, driver))
         }
 
         fn participants(&self) -> eyre::Result<Participants> {
@@ -426,7 +469,7 @@ mod tests {
 
     /// One look of `reconciler` at the registry. Returns the actions that were due, which a
     /// look that succeeds has applied.
-    async fn look(reconciler: &mut Reconciler) -> Result<Vec<SessionAction>, RegistryError> {
+    async fn look(reconciler: &mut Reconciler) -> Result<Vec<SessionAction>, ReconcileError> {
         let due = reconciler.fetch_actions().await?;
         reconciler.reconcile().await?;
         Ok(due)
@@ -436,20 +479,118 @@ mod tests {
     async fn starts_a_session_that_was_active_before_the_start() -> eyre::Result<()> {
         let chain = Chain::start().await?;
         let active_before_start = chain.init_key_gen(1).await?;
-        let mut reconciler = chain.reconciler(BlockTag::Latest)?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest).await?;
 
         assert_eq!(
             look(&mut reconciler).await?,
             [SessionAction::Start(active_before_start)]
         );
         assert_eq!(look(&mut reconciler).await?, []);
+        assert_eq!(
+            chain.database.stored_sessions().await?,
+            stored(&[active_before_start])
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn keeps_its_round_1_state_over_a_restart() -> eyre::Result<()> {
+        let chain = Chain::start().await?;
+        let session = chain.init_key_gen(1).await?;
+        chain
+            .reconciler(BlockTag::Latest)
+            .await?
+            .reconcile()
+            .await?;
+        let before_the_restart = chain.database.stored_round1_state(&session).await?;
+
+        let mut restarted = chain.reconciler(BlockTag::Latest).await?;
+        assert_eq!(look(&mut restarted).await?, [SessionAction::Start(session)]);
+
+        assert_eq!(
+            chain.database.stored_round1_state(&session).await?,
+            before_the_restart,
+            "a restarted node must not make a second round 1 state"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn starts_a_session_again_after_its_start_failed() -> eyre::Result<()> {
+        let chain = Chain::start().await?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest).await?;
+        let session = chain.init_key_gen(1).await?;
+        let mut connection = chain.database.connection().await?;
+        sqlx::query("ALTER TABLE key_gen_sessions RENAME TO key_gen_sessions_away")
+            .execute(&mut connection)
+            .await?;
+
+        let err = reconciler
+            .reconcile()
+            .await
+            .expect_err("the state cannot be stored");
+        assert!(
+            matches!(err, ReconcileError::Session { session: id, .. } if id == session.id),
+            "unexpected error: {err:?}"
+        );
+        assert_eq!(reconciler.sessions.finished(&[]), []);
+
+        sqlx::query("ALTER TABLE key_gen_sessions_away RENAME TO key_gen_sessions")
+            .execute(&mut connection)
+            .await?;
+        assert_eq!(
+            look(&mut reconciler).await?,
+            [SessionAction::Start(session)]
+        );
+        assert_eq!(chain.database.stored_sessions().await?, stored(&[session]));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ends_a_look_at_the_action_that_fails() -> eyre::Result<()> {
+        let chain = Chain::start().await?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest).await?;
+        let applied = chain.init_key_gen(1).await?;
+        let failing = chain.init_key_gen(2).await?;
+        let not_reached = chain.init_key_gen(3).await?;
+        // a stored session without a round 1 state cannot be started
+        sqlx::query(
+            "INSERT INTO key_gen_sessions (session_id, oprf_key_id, signed_result, storage_format) \
+             VALUES ($1, '\\x02'::bytea, '\\x01'::bytea, 'direct')",
+        )
+        .bind(i64::from(failing.id.into_inner()))
+        .execute(&mut chain.database.connection().await?)
+        .await?;
+
+        let err = reconciler
+            .reconcile()
+            .await
+            .expect_err("the second session cannot be started");
+        assert!(
+            matches!(err, ReconcileError::Session { session: id, .. } if id == failing.id),
+            "unexpected error: {err:?}"
+        );
+
+        assert_eq!(
+            reconciler.fetch_actions().await?,
+            [
+                SessionAction::Start(failing),
+                SessionAction::Start(not_reached)
+            ],
+            "what was applied before the failure is not due again"
+        );
+        assert_eq!(
+            chain.database.stored_sessions().await?,
+            stored(&[applied, failing]),
+            "nothing is applied after the failure"
+        );
         Ok(())
     }
 
     #[tokio::test]
     async fn starts_a_session_of_the_registry_once() -> eyre::Result<()> {
         let chain = Chain::start().await?;
-        let mut reconciler = chain.reconciler(BlockTag::Latest)?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest).await?;
         assert_eq!(look(&mut reconciler).await?, []);
 
         let session = chain.init_key_gen(1).await?;
@@ -464,7 +605,7 @@ mod tests {
     #[tokio::test]
     async fn drops_a_session_that_the_admin_aborted() -> eyre::Result<()> {
         let chain = Chain::start().await?;
-        let mut reconciler = chain.reconciler(BlockTag::Latest)?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest).await?;
         let aborted = chain.init_key_gen(1).await?;
         let running = chain.init_key_gen(2).await?;
         reconciler.reconcile().await?;
@@ -473,13 +614,14 @@ mod tests {
         assert_eq!(look(&mut reconciler).await?, [SessionAction::Drop(aborted)]);
         assert_eq!(look(&mut reconciler).await?, []);
         assert_eq!(reconciler.sessions.finished(&[]), [running.id]);
+        assert_eq!(chain.database.stored_sessions().await?, stored(&[running]));
         Ok(())
     }
 
     #[tokio::test]
     async fn confirms_a_session_that_all_peers_signed() -> eyre::Result<()> {
         let chain = Chain::start().await?;
-        let mut reconciler = chain.reconciler(BlockTag::Latest)?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest).await?;
         let session = chain.init_key_gen(1).await?;
         reconciler.reconcile().await?;
 
@@ -489,6 +631,7 @@ mod tests {
             [SessionAction::Confirm(session)]
         );
         assert_eq!(look(&mut reconciler).await?, []);
+        assert_eq!(chain.database.stored_sessions().await?, stored(&[]));
         Ok(())
     }
 
@@ -497,7 +640,7 @@ mod tests {
         let chain = Chain::start().await?;
         // one block behind the newest one, the registry has to be V3 already
         chain.admin.anvil_mine(Some(1), None).await?;
-        let mut reconciler = chain.reconciler(BlockTag::LatestMinus(1))?;
+        let mut reconciler = chain.reconciler(BlockTag::LatestMinus(1)).await?;
 
         let in_the_newest_block = chain.init_key_gen(1).await?;
         assert_eq!(look(&mut reconciler).await?, []);
@@ -512,7 +655,7 @@ mod tests {
     #[tokio::test]
     async fn keeps_a_session_that_a_reorg_removed() -> eyre::Result<()> {
         let chain = Chain::start().await?;
-        let mut reconciler = chain.reconciler(BlockTag::Latest)?;
+        let mut reconciler = chain.reconciler(BlockTag::Latest).await?;
         let before_the_session: U256 = chain.admin.anvil_snapshot().await?;
         let session = chain.init_key_gen(1).await?;
         reconciler.reconcile().await?;
@@ -524,7 +667,7 @@ mod tests {
                 .await
                 .expect_err("the session is gone");
             assert!(
-                matches!(err, RegistryError::SessionVanished(id) if id == session.id.into_inner()),
+                matches!(err, ReconcileError::Registry(RegistryError::SessionVanished(id)) if id == session.id.into_inner()),
                 "unexpected error: {err:?}"
             );
         }

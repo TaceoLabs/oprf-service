@@ -15,8 +15,9 @@ use nodes_common::{
 };
 use oprf_key_gen_v2::{
     DatabaseError, RegistryError, StartError,
-    config::{BlockTag, OprfKeyGenServiceConfig, PinnedPeer},
+    config::{BlockTag, EnvelopeMode, OprfKeyGenServiceConfig, PinnedPeer, StorageConfig},
 };
+use oprf_store::WrappingKeyConfig;
 use oprf_types::{crypto::PartyId, service::NodeInformation};
 use secrecy::SecretString;
 use sqlx::{Connection as _, PgConnection};
@@ -26,6 +27,8 @@ use tokio_util::sync::CancellationToken;
 
 // Anvil finalizes the block that is two epochs of 32 slots behind the newest one.
 const BLOCKS_UNTIL_FINALIZED: u64 = 64;
+
+const STORAGE_MASTER_KEY: &str = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
 
 /// A schema of its own in the shared postgres container. The schema is created by the key-gen.
 struct Database {
@@ -53,6 +56,15 @@ impl Database {
         .bind(self.config.schema.to_string())
         .fetch_one(&mut connection)
         .await?)
+    }
+
+    async fn data_keys(&self) -> eyre::Result<i64> {
+        let mut connection =
+            test_utils::open_pg_connection(&self.container.connection_string, &self.config.schema)
+                .await?;
+        Ok(sqlx::query_scalar("SELECT count(*) FROM data_keys")
+            .fetch_one(&mut connection)
+            .await?)
     }
 
     /// Every row of `node_information`, read the way the `oprf-service` reads its own.
@@ -126,8 +138,13 @@ async fn starts_when_the_registry_matches() -> eyre::Result<()> {
     let setup = v3_setup().await?;
     let config = config(&setup, &registered(&setup), setup.setup.threshold());
     let database = Database::new().await?;
-    let _started =
-        oprf_key_gen_v2::start(config, &database.config, CancellationToken::new()).await?;
+    let _started = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await?;
     Ok(())
 }
 
@@ -137,8 +154,13 @@ async fn stops_following_the_registry_when_cancelled() -> eyre::Result<()> {
     let config = config(&setup, &registered(&setup), setup.setup.threshold());
     let cancellation_token = CancellationToken::new();
     let database = Database::new().await?;
-    let (_router, reconcile_task) =
-        oprf_key_gen_v2::start(config, &database.config, cancellation_token.clone()).await?;
+    let (_router, reconcile_task) = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        cancellation_token.clone(),
+    )
+    .await?;
 
     cancellation_token.cancel();
     tokio::time::timeout(Duration::from_secs(5), reconcile_task).await??;
@@ -152,9 +174,14 @@ async fn refuses_an_rpc_of_another_chain() -> eyre::Result<()> {
     let another_chain = setup.anvil.chain_id() + 1;
     config.chain_id = another_chain;
     let database = Database::new().await?;
-    let err = oprf_key_gen_v2::start(config, &database.config, CancellationToken::new())
-        .await
-        .expect_err("the RPC serves another chain");
+    let err = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("the RPC serves another chain");
     assert!(
         matches!(
             err,
@@ -172,9 +199,14 @@ async fn refuses_a_registry_that_is_still_v2() -> eyre::Result<()> {
     finalize_with_multicall3(&setup).await?;
     let config = config(&setup, &registered(&setup), setup.setup.threshold());
     let database = Database::new().await?;
-    let err = oprf_key_gen_v2::start(config, &database.config, CancellationToken::new())
-        .await
-        .expect_err("the registry was not upgraded");
+    let err = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("the registry was not upgraded");
     assert!(
         matches!(err, StartError::Registry(RegistryError::NotV3)),
         "unexpected error: {err:?}"
@@ -189,9 +221,14 @@ async fn refuses_peers_with_swapped_party_ids() -> eyre::Result<()> {
     peers.swap(1, 2);
     let config = config(&setup, &peers, setup.setup.threshold());
     let database = Database::new().await?;
-    let err = oprf_key_gen_v2::start(config, &database.config, CancellationToken::new())
-        .await
-        .expect_err("party ids differ");
+    let err = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("party ids differ");
     assert!(
         matches!(
             &err,
@@ -209,9 +246,14 @@ async fn refuses_a_different_threshold() -> eyre::Result<()> {
     let threshold = NonZeroU16::new(setup.setup.threshold().get() + 1).expect("non-zero");
     let config = config(&setup, &registered(&setup), threshold);
     let database = Database::new().await?;
-    let err = oprf_key_gen_v2::start(config, &database.config, CancellationToken::new())
-        .await
-        .expect_err("threshold differs");
+    let err = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("threshold differs");
     assert!(
         matches!(
             err,
@@ -239,7 +281,12 @@ async fn reads_the_registry_at_the_configured_block() -> eyre::Result<()> {
     let start_behind_newest_block = |offset| {
         let mut config = config(&setup, &former_peers, setup.setup.threshold());
         config.block_tag = BlockTag::LatestMinus(offset);
-        oprf_key_gen_v2::start(config, &database.config, CancellationToken::new())
+        oprf_key_gen_v2::start(
+            config,
+            &database.config,
+            StorageConfig::Direct,
+            CancellationToken::new(),
+        )
     };
 
     let err = start_behind_newest_block(0)
@@ -263,8 +310,13 @@ async fn stores_the_node_information() -> eyre::Result<()> {
     let config = config_of_party(&setup, 1, &peers, setup.setup.threshold());
     let database = Database::new().await?;
 
-    let _started =
-        oprf_key_gen_v2::start(config, &database.config, CancellationToken::new()).await?;
+    let _started = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await?;
 
     assert_eq!(
         database.node_information().await?,
@@ -282,11 +334,21 @@ async fn starts_again_on_a_prepared_database() -> eyre::Result<()> {
     let setup = v3_setup().await?;
     let config = config(&setup, &registered(&setup), setup.setup.threshold());
     let database = Database::new().await?;
-    let _started =
-        oprf_key_gen_v2::start(config.clone(), &database.config, CancellationToken::new()).await?;
+    let _started = oprf_key_gen_v2::start(
+        config.clone(),
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await?;
 
-    let _restarted =
-        oprf_key_gen_v2::start(config, &database.config, CancellationToken::new()).await?;
+    let _restarted = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await?;
 
     assert_eq!(
         database.node_information().await?.len(),
@@ -297,15 +359,48 @@ async fn starts_again_on_a_prepared_database() -> eyre::Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn creates_the_first_data_key_when_envelope_is_written() -> eyre::Result<()> {
+    let setup = v3_setup().await?;
+    let config = config(&setup, &registered(&setup), setup.setup.threshold());
+    let database = Database::new().await?;
+    let envelope = || StorageConfig::Envelope {
+        mode: EnvelopeMode::EnvelopeOnly,
+        key: WrappingKeyConfig::parse(None, None, Some(STORAGE_MASTER_KEY))
+            .expect("valid master key"),
+    };
+
+    for _ in 0..2 {
+        let _started = oprf_key_gen_v2::start(
+            config.clone(),
+            &database.config,
+            envelope(),
+            CancellationToken::new(),
+        )
+        .await?;
+        assert_eq!(
+            database.data_keys().await?,
+            1,
+            "only a start without a data key creates one"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn leaves_the_database_untouched_when_the_registry_differs() -> eyre::Result<()> {
     let setup = v3_setup().await?;
     let threshold = NonZeroU16::new(setup.setup.threshold().get() + 1).expect("non-zero");
     let config = config(&setup, &registered(&setup), threshold);
     let database = Database::new().await?;
 
-    let err = oprf_key_gen_v2::start(config, &database.config, CancellationToken::new())
-        .await
-        .expect_err("threshold differs");
+    let err = oprf_key_gen_v2::start(
+        config,
+        &database.config,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("threshold differs");
 
     assert!(
         matches!(err, StartError::Registry(_)),
@@ -331,9 +426,14 @@ async fn fails_when_the_database_is_unreachable() -> eyre::Result<()> {
     unreachable.retry_delay = Duration::from_millis(10);
     unreachable.acquire_timeout = Duration::from_secs(1);
 
-    let err = oprf_key_gen_v2::start(config, &unreachable, CancellationToken::new())
-        .await
-        .expect_err("nothing listens on the port");
+    let err = oprf_key_gen_v2::start(
+        config,
+        &unreachable,
+        StorageConfig::Direct,
+        CancellationToken::new(),
+    )
+    .await
+    .expect_err("nothing listens on the port");
 
     assert!(
         matches!(err, StartError::Database(DatabaseError::Connect(_))),
