@@ -17,7 +17,7 @@ use config::Config;
 use eyre::Context;
 use nodes_common::postgres::PostgresConfig;
 use serde::Deserialize;
-use taceo_oprf_key_gen_v2::config::OprfKeyGenServiceConfig;
+use taceo_oprf_key_gen_v2::config::{OprfKeyGenServiceConfig, StorageConfig};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
@@ -41,6 +41,10 @@ struct OprfKeyGenConfig {
 
     #[serde(rename = "postgres")]
     postgres_config: PostgresConfig,
+
+    /// How secrets are stored in the database; defaults to `direct` only.
+    #[serde(default)]
+    storage: StorageConfig,
 }
 
 fn default_bind_addr() -> SocketAddr {
@@ -115,6 +119,7 @@ fn env_source() -> config::Environment {
         .try_parsing(true)
         .list_separator(",")
         .with_list_parse_key("service.rpc.http_urls")
+        .with_list_parse_key("storage.allowed_storage_formats")
 }
 
 async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
@@ -127,6 +132,7 @@ async fn run(config: OprfKeyGenConfig) -> eyre::Result<()> {
     let (key_gen_router, reconcile_task) = taceo_oprf_key_gen_v2::start(
         config.key_gen_config,
         &config.postgres_config,
+        config.storage,
         cancellation_token.clone(),
     )
     .await
@@ -185,7 +191,7 @@ mod tests {
     use std::collections::HashMap;
 
     use secrecy::ExposeSecret as _;
-    use taceo_oprf_key_gen_v2::config::BlockTag;
+    use taceo_oprf_key_gen_v2::config::{BlockTag, EnvelopeMode};
 
     use super::*;
 
@@ -243,6 +249,31 @@ mod tests {
             CONNECTION_STRING
         );
         assert_eq!(config.postgres_config.schema.to_string(), "key_gen");
+    }
+
+    #[test]
+    fn storage_settings_keep_the_env_vars_of_the_contract_assisted_key_gen() {
+        assert_eq!(parse_config(&[]).storage, StorageConfig::Direct);
+
+        let config = parse_config(&[
+            ("STORAGE__ALLOWED_STORAGE_FORMATS", "direct,envelopeV1"),
+            ("STORAGE__STORAGE_WRITE_FORMAT", "envelopeV1"),
+            (
+                "STORAGE__STORAGE_MASTER_KEY",
+                "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            ),
+        ]);
+        assert!(
+            matches!(
+                config.storage,
+                StorageConfig::Envelope {
+                    mode: EnvelopeMode::WriteEnvelope,
+                    ..
+                }
+            ),
+            "unexpected storage settings: {:?}",
+            config.storage
+        );
     }
 
     #[test]

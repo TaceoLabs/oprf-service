@@ -16,6 +16,7 @@ use crate::config::PinnedPeer;
 #[derive(Debug)]
 pub(super) struct Participants {
     peers: Vec<PinnedPeer>,
+    num_parties: u16,
     own_party_id: PartyId,
     threshold: NonZeroU16,
 }
@@ -75,6 +76,7 @@ impl Participants {
             .ok_or(ParticipantsError::OwnWalletNotPinned(own_address))?;
         Ok(Self {
             peers,
+            num_parties,
             own_party_id,
             threshold,
         })
@@ -84,8 +86,8 @@ impl Participants {
         self.own_party_id
     }
 
-    pub(super) const fn num_parties(&self) -> usize {
-        self.peers.len()
+    pub(super) const fn num_parties(&self) -> u16 {
+        self.num_parties
     }
 
     pub(super) fn addresses(&self) -> Vec<Address> {

@@ -8,6 +8,10 @@ use secrecy::SecretString;
 use serde::{Deserialize, Deserializer};
 use url::Url;
 
+pub use self::storage::{EnvelopeMode, StorageConfig, WriteFormatNotAllowed};
+
+mod storage;
+
 /// The configuration for TACEO:OPRF key-gen functionality.
 #[derive(Debug, Clone, Deserialize)]
 #[non_exhaustive]

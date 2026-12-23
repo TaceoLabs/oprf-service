@@ -20,8 +20,11 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    config::OprfKeyGenServiceConfig, participants::Participants, reconcile::Reconciler,
+    config::{OprfKeyGenServiceConfig, StorageConfig},
+    participants::Participants,
+    reconcile::Reconciler,
     registry::Registry,
+    session_driver::SessionDriver,
 };
 
 mod api;
@@ -31,8 +34,13 @@ pub mod metrics;
 mod participants;
 mod reconcile;
 mod registry;
+mod round1;
 mod session;
 mod session_context;
+mod session_driver;
+mod session_store;
+#[cfg(test)]
+mod test_utils;
 
 pub use database::DatabaseError;
 pub use participants::ParticipantsError;
@@ -83,6 +91,7 @@ pub enum StartError {
 pub async fn start(
     config: OprfKeyGenServiceConfig,
     postgres_config: &PostgresConfig,
+    storage_config: StorageConfig,
     cancellation_token: CancellationToken,
 ) -> Result<(axum::Router, JoinHandle<()>), StartError> {
     tracing::info!("init oprf key-gen service..");
@@ -117,9 +126,10 @@ pub async fn start(
         wallet_address.to_string(),
         participants.threshold(),
     );
-    database::prepare(postgres_config, &node_information).await?;
+    let store = database::connect(postgres_config, storage_config, &node_information).await?;
     tracing::info!("the database is migrated and holds the node information");
-    let reconciler = Reconciler::new(registry, participants);
+    let driver = SessionDriver::new(participants, registry.chain_id(), registry.address(), store);
+    let reconciler = Reconciler::new(registry, driver);
     let reconcile_task =
         tokio::spawn(reconciler.run(config.session_poll_interval, cancellation_token));
     Ok((api::routes(wallet_address), reconcile_task))
@@ -176,6 +186,7 @@ mod tests {
         let err = start(
             config(&invalid),
             &postgres_config(),
+            StorageConfig::Direct,
             CancellationToken::new(),
         )
         .await
